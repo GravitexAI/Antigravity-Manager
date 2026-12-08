@@ -1,0 +1,60 @@
+# gravitex 渠道接入（测试环境）
+
+> 最后更新：2026-12-08
+
+## 当前配置
+
+| 项 | 值 |
+|---|---|
+| 渠道 | 735 `Antigravity-Manager-1208`，测试库 `gravitex_api_test` |
+| 类型 | 24（Gemini）。渠道测试默认走 `/v1beta/...:generateContent`，客户端用 OpenAI 协议时走 `/v1/chat/completions`，两条都通 |
+| Base URL | `http://47.84.191.22`（nginx 80） |
+| 密钥 | Antigravity 的 user token `sk-b7f2ffef63294848a539011373d3d407`（用户名 gravitex，永不过期） |
+| 分组 | `test,bingyu_vip` |
+| 模型 | `gemini-4-hydrogen`、`gemini-3.8-flash`、`gemini-3.5-flash-lite`、`gemini-3.1-flash-image`、`gemini-pro-orchestrator` |
+| 测试 token | gravitex token 1623 `sk-agtestA8f3d92b7e1c4m6n8p0q`（用户 666888，分组 bingyu_vip） |
+
+## ⚠️ 现在用的是免费额度
+
+Manager 目前只走 Google 的 `cloudcode-pa` 后端，主人的 Enterprise Plus 号在那里被当成免费档（Starter 额度）。所以：
+
+- 渠道里只有免费档能用的模型，没有 carbon / argon / neon
+- 量一大就会 429
+
+企业模型要等 Manager 的企业接口（BAIC）开发完，见 `docs/功能更新/功能合并/main-alpha_独有功能清单.md` 1.2。
+
+## 思考档位
+
+渠道里只放不带后缀的模型名，由客户端决定思考深度（主人 12-08 选定"方案 A"）：
+
+| 客户端怎么传 | 实际效果 |
+|---|---|
+| 不传 | Manager 默认：hydrogen 走 high 档，flash 走 tiered 档 |
+| `reasoning_effort: "low"` 等 | Manager 按档位路由 |
+
+思考产生的 token 计入 completion，按实际用量计费。
+
+## 价格（测试库 options）
+
+| 模型 | ModelRatio | CompletionRatio | CacheRatio |
+|---|---|---|---|
+| gemini-4-hydrogen 及其后缀、gemini-pro-orchestrator | 0.75 | 5 | 0.05 |
+| gemini-4-carbon 及其后缀 | 2 | 5 | 0.05 |
+| gemini-3.8-flash、gemini-3.8-flash-tiered | 0.375 | 5 | 0.1 |
+| gemini-3.5-flash-lite | 0.15 | 8.33 | 0.1 |
+| gemini-3.1-flash-image | 0.25 | 6 | 0.1 |
+
+带后缀的变体价格继承基模型。carbon 的价格已配好，渠道接上企业接口后直接可用。
+
+## 已验证
+
+- 端到端调用和计费落账：logs 表 `quota` 与 ratio 手算一致
+- 思考 token 计入 completion，`reasoning_tokens` 正确回传
+- gravitex 的 OpenAI 适配器会解析 `prompt_tokens_details.cached_tokens`（`relay/channel/openai/usage.go`）。缓存命中还没实测到大于 0 的情况
+
+## 接入时踩过的坑
+
+1. gravitex 的 token key 不能含 `-`：`middleware/auth.go` 按 `-` 切分只取第一段去查库
+2. 直接改 tokens 表后要删 Redis 的 `token:{hash}:data`，否则读到旧缓存
+3. token 的分组必须在用户的可用分组里，否则报 `Unauthorized to access group`
+4. 渠道测试"测试所有模型"时，Antigravity `/v1/models` 列出的是静态目录，不代表账号真有；以实测通过为准

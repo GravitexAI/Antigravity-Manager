@@ -1,5 +1,17 @@
 # Project Maintenance Guidelines
 
+> ## ⚠️ GravitexAI 二开版特殊规则（本节优先级最高）
+>
+> 本仓库是 [lbjlaq/Antigravity-Manager](https://github.com/lbjlaq/Antigravity-Manager) 的 GravitexAI 二开版，二开主线是 `main-alpha`。下面的官方规范继续有效，但先遵守本节：
+>
+> 1. **持续跟进官方**：`upstream` 是官方仓库。官方 main 发版就整体合并，beta 上的防封号修复挑着摘。流程见 `docs/功能更新/功能合并/README.md`。
+> 2. **防丢清单**：二开改动全部登记在 `docs/功能更新/功能合并/main-alpha_独有功能清单.md`，合并前必读，合完按其中的核对命令检查。
+> 3. **冲突要问主人**：主人不看代码，提问时用大白话说明官方改了什么、我们原来是什么、各自后果，并给出推荐。
+> 4. **改动要小**：能新增文件就不改官方文件，必须改时只改必要的几行。
+> 5. **提交信息**：`feat:bingyu xxx` / `fix:bingyu. xxx` / `style:bingyu xxx`，不加署名或其它文字。
+>
+> 背景、部署和踩坑记录见 `CLAUDE.md`。
+
 - **Architecture**: This project is a gateway that aggregates four AI protocols — OpenAI Responses, OpenAI Chat Completions, Anthropic Claude, and Google Gemini — and outputs Antigravity-style Gemini protocol format.
 - **Pipeline First**: Keep the pipeline strictly decoupled from specific protocols. The four protocols function purely as Gemini adapters. Adapters are restricted to parameter normalization, payload transformation, protocol divergence adaptation, and edge cases unsolvable within the pipeline stage. The pipeline stage uniformly handles the converted Gemini payloads, including thinking block backfilling, thinking budget filtering and backfilling, unified context structural alignment, prefix stability, and the sanitization of risky prompts and request headers.
 - **Backend Fix Strategy**: Prioritize protocol-agnostic, generic fixes within the pipeline rather than localized adapter modifications. Treat adapter-level patches as a last resort only when a generic pipeline solution is infeasible or degrades compatibility.
