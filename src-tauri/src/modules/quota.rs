@@ -134,6 +134,7 @@ struct IneligibleTier {
 #[derive(Debug, Deserialize)]
 struct Tier {
     #[allow(dead_code)]
+    #[serde(rename = "isDefault")]
     is_default: Option<bool>,
     id: Option<String>,
     #[allow(dead_code)]
@@ -2108,6 +2109,19 @@ mod tests {
 
     fn parse_model_info(json: &str) -> crate::models::OfficialModelInfo {
         serde_json::from_str(json).expect("test fixture must parse as OfficialModelInfo")
+    }
+
+    /// 回归测试：loadCodeAssist 返回驼峰 isDefault，缺 rename 时 is_default 恒为 None，
+    /// allowedTiers 按 isDefault 查找的分支永远不命中。
+    #[test]
+    fn test_tier_struct_deserializes_camel_case_is_default() {
+        let data: LoadProjectResponse = serde_json::from_str(
+            r#"{"allowedTiers":[{"id":"standard-tier","name":"Gemini Code Assist","isDefault":true}]}"#,
+        )
+        .expect("must parse");
+        let tier = data.allowed_tiers.expect("allowedTiers present").pop().expect("non-empty");
+        assert_eq!(tier.id.as_deref(), Some("standard-tier"));
+        assert_eq!(tier.is_default, Some(true));
     }
 
     #[test]
