@@ -27,15 +27,20 @@
 
 ### 1.2 Gemini Enterprise 企业接口（BAIC）出站路由
 
-- **状态**：开发中（2026-12-08），完成后补充文件和细节
-- **背景**：Gemini Enterprise / Enterprise Plus 账号的企业模型（carbon、argon、neon 等）不在 Manager 使用的 `cloudcode-pa.googleapis.com` 上，而在 `businessaicode.googleapis.com`。官方 main 和 beta 都不支持
-- **接口要点**（12-08 实测）：
-  - 生成：`POST https://businessaicode.googleapis.com/v1beta/projects/{项目}/locations/global:streamGenerateContent?alt=sse&entitlement.userTier={套餐}`
-  - 模型清单：`GET .../locations/global:fetchConfig?entitlement.userTier={套餐}`
-  - 请求体是 Gemini 原生格式 `{model, contents, ...}`，不像 `v1internal` 那样包一层 `{project, request}`
-  - 模型名要带思考档位后缀（`gemini-4-carbon-high` 可用，裸名 `gemini-4-carbon` 报 `MODEL_NOT_ALLOWED`）
-  - Enterprise Plus 的套餐值是 `gcp-ge-plus-tier`
-  - 账号用"个人版"OAuth 客户端（`antigravity_enterprise`）拿到的 token 就能调
+- **背景**：Gemini Enterprise / Enterprise Plus 账号的企业模型（carbon、argon、neon 等）不在 Manager 使用的 `cloudcode-pa.googleapis.com` 上，而在 `businessaicode.googleapis.com`。官方 main 和 beta 都不支持。定位和接口细节见 [20261208/企业接口BAIC开发记录.md](20261208/企业接口BAIC开发记录.md)
+- **新增文件**：`src-tauri/src/proxy/upstream/business.rs`（全部逻辑和测试都在这里）
+- **改动的官方文件**（合并冲突时只需保住这几处调用）：
+
+| 文件 | 位置 | 改动 |
+|---|---|---|
+| `src-tauri/src/proxy/upstream/mod.rs` | 模块列表 | `pub mod business;` |
+| `src-tauri/src/proxy/upstream/client.rs` | `call_v1_internal_with_headers_inner`，`finalize_request_body` 之后 | 取 `business_route`，改写 `query_string` 和请求体 |
+| 同上 | 同函数，端点循环前 `candidate_endpoints` | 企业账号的端点列表换成企业地址 |
+| `src-tauri/src/modules/quota.rs` | `fetch_quota_with_cache` 开头 | 企业账号走 `business::fetch_quota` 并提前返回 |
+| `src-tauri/src/proxy/server.rs` | 管理路由，`project-id` 路由之后 | `/accounts/:accountId/business-route` |
+
+- **数据**：`~/.antigravity_tools/business_routes.json`（账号 ID → 项目、套餐）。不在官方账号结构里，token 刷新不会丢
+- **合并注意**：官方如果重构 `call_v1_internal_with_headers_inner` 或 `fetch_quota_with_cache`，要把上面的调用点挪到新位置；如果官方自己支持了 businessaicode，评估后改用官方实现，删掉我们的模块
 
 ### 1.3 仓库内文档（不进官方，合并一般不冲突）
 
@@ -71,11 +76,16 @@ grep -n 'rename = "isDefault"' src-tauri/src/modules/quota.rs          # 预期�
 grep -n 'extract_raw_tier\|is_non_free_named_tier' src-tauri/src/modules/quota.rs   # 预期：无输出
 
 # 1.3 AGENTS.md 开头的二开规则块还在
-head -5 AGENTS.md | grep -c 'GravitexAI 二开版'                         # 预期：1
+head -5 AGENTS.md | grep -c 'GravitexAI 二开版'                         # 预期：≥ 1
 
 # 编译与测试
 npm run build
 cd src-tauri && cargo test --lib modules::quota
 ```
 
-1.2 完成后在这里补充对应的核对命令。
+# 1.2 企业接口的调用点都还在
+grep -c "pub mod business" src-tauri/src/proxy/upstream/mod.rs                     # 预期：1
+grep -c "business::route_for_request\|business_route" src-tauri/src/proxy/upstream/client.rs   # 预期：≥ 3
+grep -c "business::route_for_account" src-tauri/src/modules/quota.rs               # 预期：1
+grep -c "business-route" src-tauri/src/proxy/server.rs                             # 预期：1
+cd src-tauri && cargo test --lib proxy::upstream::business                         # 预期：5 passed

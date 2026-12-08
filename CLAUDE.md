@@ -37,7 +37,7 @@
 | 谁在用 | Manager（官方版只支持这个） | 官方 Antigravity 客户端处理企业号时 |
 | 对 Gemini Enterprise Plus 号 | 当成免费档：`currentTier=free-tier`，项目被强制为 `aicode-consumers`，carbon/neon/claude 标成 `-disabled` | 按企业套餐 `gcp-ge-plus-tier` 对待，carbon/argon/neon 可用 |
 
-企业接口的细节和开发状态见防丢清单 1.2。
+Manager 已支持企业接口（12-08 二开）：给账号配置企业项目后，生成请求改走 `businessaicode`。用法和细节见防丢清单 1.2 及 `docs/功能更新/功能合并/20261208/`。
 
 ## 服务器（47.84.191.22）
 
@@ -61,7 +61,7 @@ curl -X POST http://127.0.0.1:8045/api/accounts/{id}/warmup -H "Authorization: B
 
 1. **调 Google 内部接口要带官方 UA**（`antigravity/hub/<版本> (aidev_client; ...)`）。curl 默认 UA 会拿到"不支持的客户端"降级响应，内容和程序实际收到的不一样，排查时会被误导。
 2. **查官方客户端实际怎么调的**：主人 Mac 上的官方 agy 日志在 `~/.gemini/antigravity/log/` 和 `daemon/`，grep 接口域名就能看到真实请求。企业接口就是这样找到的。
-3. **Mac 上 curl 带 `:` 的 URL 要加 `-g`**（如 `...:generateContent`），否则 URL 会被截断成 `nerateContent`，看起来像 404。
+3. **zsh 里变量后面紧跟冒号要加花括号**：`"$M:generateContent"` 会被 zsh 当成变量修饰符吃掉一截，路径变成 `nerateContent` 看起来像 404。要写 `"${M}:generateContent"`。
 4. **企业号用 GCP 客户端加会 403**（PERMISSION_DENIED），用个人版客户端加。
 5. **OAuth state mismatch**：授权链接一次性，生成后不要再点生成、关弹窗或开第二个窗口。
 6. **403 的三种情况**：`VALIDATION_REQUIRED` 要在浏览器点验证链接；`PERMISSION_DENIED` 是客户端或项目不对；真封号才走申诉。账号被 403 自动禁用后要 `clear-forbidden` 才回池。
@@ -71,7 +71,7 @@ curl -X POST http://127.0.0.1:8045/api/accounts/{id}/warmup -H "Authorization: B
 
 ## 待办
 
-- [ ] 开发企业接口（BAIC）出站路由（防丢清单 1.2）
+- [x] 开发企业接口（BAIC）出站路由（12-08 完成，见防丢清单 1.2）
 - [ ] 摘取官方 beta 的防封号提交（待办追踪第二节 🔴）
 - [ ] gravitex 渠道 735 接入企业模型（carbon / argon / neon）
 - MySQL 支持：主人 12-07 决定暂不做。SQLite 只存日志、统计、令牌、IP 名单，账号在 JSON 文件里
