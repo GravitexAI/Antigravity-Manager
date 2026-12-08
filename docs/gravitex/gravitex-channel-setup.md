@@ -11,17 +11,16 @@
 | Base URL | `http://47.84.191.22`（nginx 80） |
 | 密钥 | Antigravity 的 user token `sk-b7f2ffef63294848a539011373d3d407`（用户名 gravitex，永不过期） |
 | 分组 | `test,bingyu_vip` |
-| 模型 | `gemini-4-hydrogen`、`gemini-3.8-flash`、`gemini-3.5-flash-lite`、`gemini-3.1-flash-image`、`gemini-pro-orchestrator` |
+| 模型 | `gemini-4-carbon`、`gemini-4-argon`、`gemini-4-neon`、`gemini-4-hydrogen`、`gemini-3.8-flash`、`gemini-3.5-flash-lite`、`gemini-3-pro-image` |
 | 测试 token | gravitex token 1623 `sk-agtestA8f3d92b7e1c4m6n8p0q`（用户 666888，分组 bingyu_vip） |
 
-## ⚠️ 现在用的是免费额度
+## 走的是企业额度（12-08 起）
 
-Manager 目前只走 Google 的 `cloudcode-pa` 后端，主人的 Enterprise Plus 号在那里被当成免费档（Starter 额度）。所以：
+Manager 已为这个账号开启企业接口（`businessaicode`），所有生成请求都按 Gemini Enterprise Plus 走，不再吃免费 Starter 额度。
 
-- 渠道里只有免费档能用的模型，没有 carbon / argon / neon
-- 量一大就会 429
-
-企业模型要等 Manager 的企业接口（BAIC）开发完，见 `docs/功能更新/功能合并/main-alpha_独有功能清单.md` 1.2。
+- 企业接口没有的模型（`gemini-3.1-flash-image`、`gemini-pro-orchestrator`）已从渠道移除，开启企业接口后它们会报错
+- `gemini-3.1-pro` 企业接口可用，但测试库还没有价格，暂未加入渠道
+- 3.6 / 3.7-flash 企业接口开放了，但 Manager 官方规则只保留 Flash 3.8 及以上，用不了
 
 ## 思考档位
 
@@ -48,6 +47,7 @@ Manager 目前只走 Google 的 `cloudcode-pa` 后端，主人的 Enterprise Plu
 
 ## 已验证
 
+- 12-08 企业模型：渠道 735 上 carbon / argon / neon / hydrogen / 3.8-flash / 3.5-flash-lite，OpenAI 与 v1beta 两种协议各一单，12 单全部落账在渠道 735，quota 与 ratio 手算一致（carbon 38×2 + 125×2×5 = 1326）
 - 端到端调用和计费落账：logs 表 `quota` 与 ratio 手算一致
 - 思考 token 计入 completion，`reasoning_tokens` 正确回传
 - gravitex 的 OpenAI 适配器会解析 `prompt_tokens_details.cached_tokens`（`relay/channel/openai/usage.go`）。缓存命中还没实测到大于 0 的情况
@@ -57,4 +57,5 @@ Manager 目前只走 Google 的 `cloudcode-pa` 后端，主人的 Enterprise Plu
 1. gravitex 的 token key 不能含 `-`：`middleware/auth.go` 按 `-` 切分只取第一段去查库
 2. 直接改 tokens 表后要删 Redis 的 `token:{hash}:data`，否则读到旧缓存
 3. token 的分组必须在用户的可用分组里，否则报 `Unauthorized to access group`
-4. 渠道测试"测试所有模型"时，Antigravity `/v1/models` 列出的是静态目录，不代表账号真有；以实测通过为准
+4. **测试时要钉住渠道**：`bingyu_vip` 分组里还有别的渠道提供同名模型且优先级更高，直接调用会被分到别的渠道。管理员 token 在 key 后加 `-735`（如 `sk-xxx-735`）可以强制走渠道 735
+5. 渠道测试"测试所有模型"时，Antigravity `/v1/models` 列出的是静态目录，不代表账号真有；以实测通过为准
