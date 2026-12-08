@@ -1613,6 +1613,16 @@ impl UpstreamClient {
             Self::finalize_request_body(method, &mut body);
         });
 
+        // [GravitexAI] Gemini Enterprise 账号的生成请求改走 businessaicode（见 upstream/business.rs）
+        let business_route = super::business::route_for_request(method, account_id);
+        let business_query = business_route
+            .as_ref()
+            .map(|route| route.query_string(query_string));
+        let query_string = business_query.as_deref().or(query_string);
+        if business_route.is_some() {
+            super::business::to_business_body(&mut body);
+        }
+
         // [Pipeline First] 在**统一的转出报文**（Gemini Canonical IR）上估一次 token：
         // 四条协议适配器最终都汇聚到这里，因此估算口径天然一致，
         // 不再依赖各 handler 自带的估算点（Gemini/OpenAI 原本根本没有）。
@@ -1822,10 +1832,14 @@ impl UpstreamClient {
             let prefer_healthy_sandbox =
                 matches!(method, "generateContent" | "streamGenerateContent")
                     && body_bytes.len() >= UPLOAD_HEAVY_BODY_BYTES;
-            let candidate_endpoints = self.endpoint_health.get_ordered_endpoints_with_preference(
-                &V1_INTERNAL_BASE_URL_FALLBACKS,
-                prefer_healthy_sandbox,
-            );
+            let business_base = business_route.as_ref().map(|route| route.base_url());
+            let base_urls: Vec<&str> = match business_base.as_deref() {
+                Some(base) => vec![base],
+                None => V1_INTERNAL_BASE_URL_FALLBACKS.to_vec(),
+            };
+            let candidate_endpoints = self
+                .endpoint_health
+                .get_ordered_endpoints_with_preference(&base_urls, prefer_healthy_sandbox);
             let endpoints_snapshot = candidate_endpoints
                 .iter()
                 .map(|u| {

@@ -1051,6 +1051,12 @@ impl AxumServer {
                 "/accounts/:accountId/project-id",
                 post(admin_update_account_project_id),
             )
+            // [GravitexAI] Gemini Enterprise 企业接口配置
+            .route(
+                "/accounts/:accountId/business-route",
+                get(crate::proxy::upstream::business::admin_get_business_route)
+                    .post(crate::proxy::upstream::business::admin_set_business_route),
+            )
             .route(
                 "/accounts/:accountId/auto-fetch-project-id",
                 post(admin_auto_fetch_account_project_id),

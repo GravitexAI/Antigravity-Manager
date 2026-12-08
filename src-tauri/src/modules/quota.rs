@@ -495,6 +495,15 @@ pub async fn fetch_quota_with_cache(
 ) -> crate::error::AppResult<(QuotaData, Option<String>)> {
     use crate::error::AppError;
 
+    // [GravitexAI] Gemini Enterprise 账号：模型清单取自企业接口，项目以企业配置为准
+    // （loadCodeAssist 会把这类账号的项目改写成 aicode-consumers）。见 proxy/upstream/business.rs
+    if let Some(route) = account_id.and_then(crate::proxy::upstream::business::route_for_account) {
+        let quota = crate::proxy::upstream::business::fetch_quota(access_token, &route, account_id)
+            .await
+            .map_err(AppError::Unknown)?;
+        return Ok((quota, Some(route.project)));
+    }
+
     // `loadCodeAssist` 是订阅等级的唯一权威来源，必须每次都调用。
     //
     // 历史实现为了「省一次 API 调用」，在 project_id 已缓存且账号已有 tier 时直接跳过

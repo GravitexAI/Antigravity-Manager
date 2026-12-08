@@ -1,0 +1,445 @@
+//! [GravitexAI 二开] Gemini Enterprise 企业接口（businessaicode）出站路由。
+//!
+//! Gemini Enterprise / Enterprise Plus 账号的企业模型（carbon、argon、neon 等）只在
+//! `businessaicode.googleapis.com` 上可用；`cloudcode-pa` 把这类账号当作免费档处理。
+//!
+//! - 账号 → 企业接口配置（项目、套餐）存在独立文件 `business_routes.json`，
+//!   不改官方账号结构，token 刷新也不会丢。
+//! - 出站时把 v1internal 信封 `{model, project, request, ...}` 改写为企业接口要求的
+//!   Gemini 原生请求体 `{model, contents, ...}`。
+//! - 企业接口的响应是不带 `response` 外层的 Gemini 原生格式，下游解析器本来就兼容。
+//!
+//! 接口细节（2026-12-08 实测）见 `docs/功能更新/功能合并/main-alpha_独有功能清单.md` 1.2。
+
+use axum::{extract::Path, http::StatusCode, Json};
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::{LazyLock, RwLock};
+
+const BUSINESS_BASE_URL: &str = "https://businessaicode.googleapis.com/v1beta";
+const ROUTES_FILE: &str = "business_routes.json";
+/// Gemini Enterprise Plus 的套餐值（官方客户端 `entitlement.userTier`）
+pub const DEFAULT_TIER: &str = "gcp-ge-plus-tier";
+
+/// 企业接口接受的请求体顶层字段。v1internal 特有字段（如 `sessionId`、`cachedContent`）
+/// 会被企业接口以 "Unknown name" 拒绝，所以按白名单保留。
+const ALLOWED_REQUEST_FIELDS: &[&str] = &[
+    "model",
+    "contents",
+    "systemInstruction",
+    "tools",
+    "toolConfig",
+    "safetySettings",
+    "generationConfig",
+    "labels",
+];
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct BusinessRoute {
+    pub project: String,
+    pub tier: String,
+}
+
+impl BusinessRoute {
+    pub fn base_url(&self) -> String {
+        format!(
+            "{}/projects/{}/locations/global",
+            BUSINESS_BASE_URL, self.project
+        )
+    }
+
+    /// 在原查询串后追加 `entitlement.userTier`
+    pub fn query_string(&self, original: Option<&str>) -> String {
+        let tier = format!("entitlement.userTier={}", self.tier);
+        match original.filter(|s| !s.is_empty()) {
+            Some(qs) => format!("{}&{}", qs, tier),
+            None => tier,
+        }
+    }
+}
+
+static ROUTES: LazyLock<RwLock<HashMap<String, BusinessRoute>>> =
+    LazyLock::new(|| RwLock::new(load_routes()));
+
+fn routes_path() -> Option<PathBuf> {
+    crate::modules::account::get_data_dir()
+        .ok()
+        .map(|dir| dir.join(ROUTES_FILE))
+}
+
+fn load_routes() -> HashMap<String, BusinessRoute> {
+    let Some(path) = routes_path() else {
+        return HashMap::new();
+    };
+    match std::fs::read_to_string(&path) {
+        Ok(raw) => serde_json::from_str(&raw).unwrap_or_else(|e| {
+            tracing::warn!("[Business] Failed to parse {}: {}", path.display(), e);
+            HashMap::new()
+        }),
+        Err(_) => HashMap::new(),
+    }
+}
+
+fn persist_routes(routes: &HashMap<String, BusinessRoute>) -> Result<(), String> {
+    let path = routes_path().ok_or("data dir unavailable")?;
+    let tmp = path.with_extension("json.tmp");
+    let raw = serde_json::to_string_pretty(routes).map_err(|e| e.to_string())?;
+    std::fs::write(&tmp, raw).map_err(|e| e.to_string())?;
+    std::fs::rename(&tmp, &path).map_err(|e| e.to_string())
+}
+
+pub fn route_for_account(account_id: &str) -> Option<BusinessRoute> {
+    ROUTES.read().ok()?.get(account_id).cloned()
+}
+
+fn set_route(account_id: &str, route: Option<BusinessRoute>) -> Result<(), String> {
+    let mut routes = ROUTES.write().map_err(|e| e.to_string())?;
+    match route {
+        Some(r) => {
+            routes.insert(account_id.to_string(), r);
+        }
+        None => {
+            routes.remove(account_id);
+        }
+    }
+    persist_routes(&routes)
+}
+
+/// 生成类请求才走企业接口；countTokens 等其它方法仍走 v1internal。
+pub fn route_for_request(method: &str, account_id: Option<&str>) -> Option<BusinessRoute> {
+    if !matches!(method, "generateContent" | "streamGenerateContent") {
+        return None;
+    }
+    account_id.and_then(route_for_account)
+}
+
+/// v1internal 信封 → 企业接口请求体（Gemini 原生格式）
+pub fn to_business_body(body: &mut Value) {
+    let Some(obj) = body.as_object_mut() else {
+        return;
+    };
+    let model = obj.get("model").cloned();
+    let mut inner = match obj.remove("request") {
+        Some(Value::Object(map)) => map,
+        _ => std::mem::take(obj),
+    };
+    if let Some(model) = model {
+        inner.insert("model".to_string(), model);
+    }
+    inner.retain(|k, _| ALLOWED_REQUEST_FIELDS.contains(&k.as_str()));
+    strip_unsupported_tools(&mut inner);
+    *body = Value::Object(inner);
+}
+
+/// 企业接口不认 `googleSearch` 工具（400 Unknown name），去掉后若工具列表为空则整体移除
+fn strip_unsupported_tools(inner: &mut Map<String, Value>) {
+    let Some(Value::Array(tools)) = inner.get_mut("tools") else {
+        return;
+    };
+    for tool in tools.iter_mut() {
+        if let Some(obj) = tool.as_object_mut() {
+            if obj.remove("googleSearch").is_some() {
+                tracing::debug!("[Business] Dropped unsupported googleSearch tool");
+            }
+        }
+    }
+    tools.retain(|t| t.as_object().map_or(true, |o| !o.is_empty()));
+    if tools.is_empty() {
+        inner.remove("tools");
+    }
+}
+
+async fn http_client(account_id: Option<&str>) -> rquest::Client {
+    if let Some(pool) = crate::proxy::proxy_pool::get_global_proxy_pool() {
+        pool.get_effective_standard_client(account_id, 15).await
+    } else {
+        crate::utils::http::get_standard_client()
+    }
+}
+
+/// 调企业接口 fetchConfig，返回管理员允许的模型（`availableExperiences`）
+async fn fetch_experiences(
+    access_token: &str,
+    route: &BusinessRoute,
+    account_id: Option<&str>,
+) -> Result<Vec<Value>, String> {
+    let url = format!(
+        "{}:fetchConfig?{}",
+        route.base_url(),
+        route.query_string(None)
+    );
+    let res = http_client(account_id)
+        .await
+        .get(&url)
+        .timeout(std::time::Duration::from_secs(15))
+        .header(
+            rquest::header::AUTHORIZATION,
+            format!("Bearer {}", access_token),
+        )
+        .header(
+            rquest::header::USER_AGENT,
+            crate::constants::current_egress_user_agent().as_str(),
+        )
+        .send()
+        .await
+        .map_err(|e| format!("fetchConfig request failed: {}", e))?;
+    let status = res.status();
+    let text = res.text().await.unwrap_or_default();
+    if !status.is_success() {
+        return Err(format!(
+            "fetchConfig returned {}: {}",
+            status.as_u16(),
+            text.chars().take(300).collect::<String>()
+        ));
+    }
+    let data: Value = serde_json::from_str(&text)
+        .map_err(|e| format!("fetchConfig returned invalid JSON: {}", e))?;
+    Ok(data
+        .get("availableExperiences")
+        .and_then(|v| v.as_array())
+        .cloned()
+        .unwrap_or_default())
+}
+
+fn experience_to_model_quota(exp: &Value) -> Option<crate::models::quota::ModelQuota> {
+    let name = exp.get("name")?.as_str()?.to_string();
+    let model = exp.get("model").cloned().unwrap_or(Value::Null);
+    let as_i32 = |key: &str| {
+        model
+            .get(key)
+            .and_then(|v| v.as_i64())
+            .map(|n| n.min(i32::MAX as i64) as i32)
+    };
+    let mime_types: Option<HashMap<String, bool>> = model
+        .get("supportedMimeTypes")
+        .and_then(|v| v.as_array())
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|m| m.as_str().map(|s| (s.to_string(), true)))
+                .collect()
+        });
+    let supports_images = mime_types
+        .as_ref()
+        .map(|m| m.keys().any(|k| k.starts_with("image/")));
+    let supports_thinking = model
+        .get("supportedThinkingLevels")
+        .and_then(|v| v.as_array())
+        .map(|levels| !levels.is_empty());
+    Some(crate::models::quota::ModelQuota {
+        name,
+        // 企业接口不返回剩余配额，按可用处理
+        percentage: 100,
+        reset_time: String::new(),
+        display_name: model
+            .get("displayName")
+            .and_then(|v| v.as_str())
+            .map(str::to_string),
+        supports_images,
+        supports_thinking,
+        thinking_budget: None,
+        recommended: None,
+        max_tokens: as_i32("inputTokenLimit"),
+        max_output_tokens: as_i32("outputTokenLimit"),
+        model: model
+            .get("modelId")
+            .and_then(|v| v.as_str())
+            .map(str::to_string),
+        supported_mime_types: mime_types,
+    })
+}
+
+/// 企业账号的配额数据：模型清单来自 fetchConfig，等级固定为 ENTERPRISE
+pub async fn fetch_quota(
+    access_token: &str,
+    route: &BusinessRoute,
+    account_id: Option<&str>,
+) -> Result<crate::models::quota::QuotaData, String> {
+    let experiences = fetch_experiences(access_token, route, account_id).await?;
+    let mut quota = crate::models::quota::QuotaData::new();
+    for exp in &experiences {
+        if let Some(model) = experience_to_model_quota(exp) {
+            quota.add_model(model);
+        }
+    }
+    quota.subscription_tier = Some("ENTERPRISE".to_string());
+    quota.raw_tier = Some(route.tier.clone());
+    tracing::info!(
+        "[Business] Loaded {} enterprise models for account {:?} (project={}, tier={})",
+        quota.models.len(),
+        account_id,
+        route.project,
+        route.tier
+    );
+    Ok(quota)
+}
+
+// ---------------- 管理接口 ----------------
+
+#[derive(Debug, Deserialize)]
+pub struct BusinessRouteRequest {
+    /// 企业项目 ID；为空表示关闭企业接口
+    #[serde(default)]
+    pub project: Option<String>,
+    /// 套餐值，缺省为 `gcp-ge-plus-tier`
+    #[serde(default)]
+    pub tier: Option<String>,
+}
+
+/// `GET /api/accounts/:accountId/business-route`
+pub async fn admin_get_business_route(Path(account_id): Path<String>) -> Json<Value> {
+    Json(serde_json::json!({ "route": route_for_account(&account_id) }))
+}
+
+/// `POST /api/accounts/:accountId/business-route`
+///
+/// 设置前先用该账号的 token 调一次 fetchConfig 校验，失败则不保存。
+/// 设置成功后需调 `/api/accounts/refresh` 让模型清单生效。
+pub async fn admin_set_business_route(
+    Path(account_id): Path<String>,
+    Json(payload): Json<BusinessRouteRequest>,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let err = |status: StatusCode, msg: String| (status, Json(serde_json::json!({ "error": msg })));
+
+    let project = payload
+        .project
+        .map(|p| p.trim().to_string())
+        .filter(|p| !p.is_empty());
+    let Some(project) = project else {
+        set_route(&account_id, None).map_err(|e| err(StatusCode::INTERNAL_SERVER_ERROR, e))?;
+        return Ok(Json(serde_json::json!({ "route": null })));
+    };
+    let tier = payload
+        .tier
+        .map(|t| t.trim().to_string())
+        .filter(|t| !t.is_empty())
+        .unwrap_or_else(|| DEFAULT_TIER.to_string());
+    let route = BusinessRoute { project, tier };
+
+    let account = crate::modules::account::load_account(&account_id)
+        .map_err(|e| err(StatusCode::NOT_FOUND, e))?;
+    let token = crate::modules::oauth::ensure_fresh_token(&account.token, Some(&account_id))
+        .await
+        .map_err(|e| err(StatusCode::BAD_GATEWAY, format!("Failed to refresh token: {}", e)))?;
+    let experiences = fetch_experiences(&token.access_token, &route, Some(&account_id))
+        .await
+        .map_err(|e| err(StatusCode::BAD_REQUEST, e))?;
+    let models: Vec<String> = experiences
+        .iter()
+        .filter_map(|e| e.get("name").and_then(|v| v.as_str()).map(str::to_string))
+        .collect();
+
+    set_route(&account_id, Some(route.clone()))
+        .map_err(|e| err(StatusCode::INTERNAL_SERVER_ERROR, e))?;
+    clear_cloudcode_quota_groups(&account_id)
+        .map_err(|e| err(StatusCode::INTERNAL_SERVER_ERROR, e))?;
+    Ok(Json(serde_json::json!({ "route": route, "models": models })))
+}
+
+/// 清掉账号在 cloudcode-pa 时期留下的配额分组。
+///
+/// `Account::update_quota` 在新配额不带分组时会保留旧分组，而企业接口不返回分组，
+/// 旧的免费档分组（只含 Hydrogen）会让网关把 argon 等判定为没有配额桶。
+fn clear_cloudcode_quota_groups(account_id: &str) -> Result<(), String> {
+    let _guard = crate::modules::account::lock_account_file_updates()?;
+    let mut account = crate::modules::account::load_account(account_id)?;
+    if let Some(quota) = account.quota.as_mut() {
+        if quota.quota_groups.take().is_some() {
+            crate::modules::account::save_account(&account)?;
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn unwraps_envelope_and_keeps_only_supported_fields() {
+        let mut body = json!({
+            "project": "p",
+            "requestId": "r",
+            "requestType": "agent",
+            "userAgent": "antigravity",
+            "model": "gemini-4-carbon-high",
+            "request": {
+                "contents": [{"role": "user", "parts": [{"text": "hi"}]}],
+                "systemInstruction": {"parts": [{"text": "s"}]},
+                "generationConfig": {"thinkingConfig": {"thinkingLevel": "HIGH"}},
+                "sessionId": "sid",
+                "cachedContent": "c"
+            }
+        });
+        to_business_body(&mut body);
+        let obj = body.as_object().unwrap();
+        assert_eq!(obj.get("model"), Some(&json!("gemini-4-carbon-high")));
+        assert!(obj.contains_key("contents"));
+        assert!(obj.contains_key("systemInstruction"));
+        assert!(obj.contains_key("generationConfig"));
+        for gone in ["project", "request", "requestId", "requestType", "userAgent", "sessionId", "cachedContent"] {
+            assert!(!obj.contains_key(gone), "{} should be removed", gone);
+        }
+    }
+
+    #[test]
+    fn drops_google_search_tool_and_empty_tool_list() {
+        let mut body = json!({
+            "model": "m",
+            "request": {"contents": [], "tools": [{"googleSearch": {}}]}
+        });
+        to_business_body(&mut body);
+        assert!(body.get("tools").is_none());
+
+        let mut body = json!({
+            "model": "m",
+            "request": {"contents": [], "tools": [
+                {"googleSearch": {}},
+                {"functionDeclarations": [{"name": "f"}]}
+            ]}
+        });
+        to_business_body(&mut body);
+        assert_eq!(body["tools"], json!([{"functionDeclarations": [{"name": "f"}]}]));
+    }
+
+    #[test]
+    fn query_string_appends_entitlement() {
+        let route = BusinessRoute { project: "p".into(), tier: DEFAULT_TIER.into() };
+        assert_eq!(route.query_string(Some("alt=sse")), "alt=sse&entitlement.userTier=gcp-ge-plus-tier");
+        assert_eq!(route.query_string(None), "entitlement.userTier=gcp-ge-plus-tier");
+        assert_eq!(
+            route.base_url(),
+            "https://businessaicode.googleapis.com/v1beta/projects/p/locations/global"
+        );
+    }
+
+    #[test]
+    fn only_generation_methods_use_business_route() {
+        assert!(route_for_request("countTokens", Some("any")).is_none());
+        assert!(route_for_request("generateContent", None).is_none());
+    }
+
+    #[test]
+    fn experience_maps_to_model_quota() {
+        let exp = json!({
+            "name": "gemini-4-carbon-high",
+            "model": {
+                "modelId": "gemini-4-carbon",
+                "displayName": "Gemini 4 Carbon (High)",
+                "inputTokenLimit": 1048576,
+                "outputTokenLimit": 65536,
+                "supportedThinkingLevels": ["LOW", "MEDIUM", "HIGH"],
+                "supportedMimeTypes": ["image/png", "text/plain"]
+            }
+        });
+        let q = experience_to_model_quota(&exp).unwrap();
+        assert_eq!(q.name, "gemini-4-carbon-high");
+        assert_eq!(q.percentage, 100);
+        assert_eq!(q.model.as_deref(), Some("gemini-4-carbon"));
+        assert_eq!(q.max_output_tokens, Some(65536));
+        assert_eq!(q.supports_images, Some(true));
+        assert_eq!(q.supports_thinking, Some(true));
+    }
+}
