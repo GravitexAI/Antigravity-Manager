@@ -11,7 +11,7 @@
 | Base URL | `http://47.84.191.22`（nginx 80） |
 | 密钥 | Antigravity 的 user token `sk-b7f2ffef63294848a539011373d3d407`（用户名 gravitex，永不过期） |
 | 分组 | `test,bingyu_vip` |
-| 模型 | `gemini-4-carbon`、`gemini-4-argon`、`gemini-4-neon`、`gemini-4-hydrogen`、`gemini-3.8-flash`、`gemini-3.5-flash-lite`、`gemini-3-pro-image` |
+| 模型 | `gemini-4-carbon`、`gemini-4-argon`、`gemini-4-neon`、`gemini-4-hydrogen`、`gemini-3.8-flash`、`gemini-3.5-flash-lite`、`gemini-3.1-pro`、`gemini-3-pro-image` |
 | 测试 token | gravitex token 1623 `sk-agtestA8f3d92b7e1c4m6n8p0q`（用户 666888，分组 bingyu_vip） |
 
 ## 走的是企业额度（12-08 起）
@@ -19,7 +19,8 @@
 Manager 已为这个账号开启企业接口（`businessaicode`），所有生成请求都按 Gemini Enterprise Plus 走，不再吃免费 Starter 额度。
 
 - 企业接口没有的模型（`gemini-3.1-flash-image`、`gemini-pro-orchestrator`）已从渠道移除，开启企业接口后它们会报错
-- `gemini-3.1-pro` 企业接口可用，但测试库还没有价格，暂未加入渠道
+- `gemini-3.1-pro` 12-09 加入，价格照生产库 `gemini-3.1-pro-preview` 的分档表达式（≤20 万：输入 $2 / 输出 $12 / 缓存读 $0.2；>20 万：$4 / $18 / $0.4）
+- 改渠道模型必须同步 `abilities` 表（直接改 `channels.models` 不会自动同步，钉渠道 `-735` 测试会绕过它而掩盖问题）
 - 3.6 / 3.7-flash 企业接口开放了，但 Manager 官方规则只保留 Flash 3.8 及以上，用不了
 
 ## 思考档位
