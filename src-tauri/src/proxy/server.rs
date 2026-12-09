@@ -311,6 +311,9 @@ struct AccountResponse {
     quota: Option<QuotaResponse>,
     device_bound: bool,
     last_used: i64,
+    // [GravitexAI] 网页版不下发 token，单独带上项目 ID，账号详情才能显示和回填
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    project_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     qos_status: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -425,6 +428,7 @@ fn to_account_response(
         }),
         device_bound: account.device_profile.is_some(),
         last_used: account.last_used,
+        project_id: account.token.project_id.clone(),
         validation_blocked: account.validation_blocked,
         validation_blocked_until: account.validation_blocked_until,
         validation_blocked_reason: account.validation_blocked_reason.clone(),
@@ -1818,6 +1822,7 @@ async fn admin_list_accounts(
                 quota,
                 device_bound: acc.device_profile.is_some(),
                 last_used: acc.last_used,
+                project_id: acc.token.project_id.clone(),
                 qos_status,
                 qos_reset_seconds,
             }
@@ -1933,6 +1938,7 @@ async fn admin_get_current_account(
                 quota,
                 device_bound: acc.device_profile.is_some(),
                 last_used: acc.last_used,
+                project_id: acc.token.project_id.clone(),
                 qos_status,
                 qos_reset_seconds,
             }

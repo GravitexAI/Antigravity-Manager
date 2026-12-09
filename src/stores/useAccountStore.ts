@@ -501,12 +501,12 @@ export const useAccountStore = create<AccountState>((set, get) => ({
         set(state => ({
             accounts: state.accounts.map(account =>
                 account.id === accountId
-                    ? { ...account, token: { ...account.token, project_id: projectId.trim() || undefined } }
+                    ? { ...account, project_id: projectId.trim() || undefined, token: { ...account.token, project_id: projectId.trim() || undefined } }
                     : account
             ),
             currentAccount:
                 state.currentAccount?.id === accountId
-                    ? { ...state.currentAccount, token: { ...state.currentAccount.token, project_id: projectId.trim() || undefined } }
+                    ? { ...state.currentAccount, project_id: projectId.trim() || undefined, token: { ...state.currentAccount.token, project_id: projectId.trim() || undefined } }
                     : state.currentAccount,
         }));
     },
@@ -517,12 +517,12 @@ export const useAccountStore = create<AccountState>((set, get) => ({
         set(state => ({
             accounts: state.accounts.map(account =>
                 account.id === accountId
-                    ? { ...account, token: { ...account.token, project_id: projectId.trim() || undefined } }
+                    ? { ...account, project_id: projectId.trim() || undefined, token: { ...account.token, project_id: projectId.trim() || undefined } }
                     : account
             ),
             currentAccount:
                 state.currentAccount?.id === accountId
-                    ? { ...state.currentAccount, token: { ...state.currentAccount.token, project_id: projectId.trim() || undefined } }
+                    ? { ...state.currentAccount, project_id: projectId.trim() || undefined, token: { ...state.currentAccount.token, project_id: projectId.trim() || undefined } }
                     : state.currentAccount,
         }));
         return projectId;

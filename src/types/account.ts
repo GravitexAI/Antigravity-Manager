@@ -27,6 +27,8 @@ export interface Account {
     model_priorities?: ModelPriorities;
     model_access?: ModelAccessRule;
     token: TokenData;
+    // [GravitexAI] 网页版接口不返回 token，项目 ID 单独下发
+    project_id?: string;
     device_profile?: DeviceProfile;
     device_history?: DeviceProfileVersion[];
     quota?: QuotaData;

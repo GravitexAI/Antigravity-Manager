@@ -13,6 +13,8 @@ import { listBusinessProjects, updateAccountModelAccess } from '../../services/a
 // [GravitexAI] 官方给免费号自动填的共享项目，不是用户自己的项目，界面上按"未设置"显示
 const SHARED_FREE_PROJECT = 'aicode-consumers';
 const visibleProjectId = (projectId?: string) => (projectId === SHARED_FREE_PROJECT ? '' : projectId || '');
+// 桌面版在 token 里，网页版在 project_id 字段里
+const accountProjectId = (account?: Account | null) => account?.token?.project_id ?? account?.project_id;
 import {
     buildModelPriorityPickerOptions,
     getCanonicalModelSeriesId,
@@ -105,7 +107,7 @@ export default function AccountDetailsDialog({
         setNewOverridePriority('');
         setInlineEditingModel(null);
         setInlinePriorityDraft('');
-        setProjectIdInput(visibleProjectId(account?.token?.project_id));
+        setProjectIdInput(visibleProjectId(accountProjectId(account)));
         setAccessMode(account?.model_access?.mode || 'all');
         setAccessPatterns(account?.model_access?.patterns ? [...account.model_access.patterns] : []);
         setNewPatternInput('');
@@ -115,7 +117,7 @@ export default function AccountDetailsDialog({
         account?.model_priorities?.gemini,
         account?.model_priorities?.claude,
         savedSpecificSignature,
-        account?.token?.project_id,
+        accountProjectId(account),
         account?.model_access,
     ]);
 
@@ -840,9 +842,9 @@ export default function AccountDetailsDialog({
                         <div>
                             <div className="text-sm font-semibold text-gray-800 dark:text-gray-200 flex items-center gap-1.5">
                                 <span>{t('accounts.project_id', 'GCP Project ID')}</span>
-                                {visibleProjectId(account.token?.project_id) ? (
+                                {visibleProjectId(accountProjectId(account)) ? (
                                     <span className="text-xs px-2 py-0.5 rounded-md bg-emerald-100 dark:bg-emerald-900/40 text-emerald-700 dark:text-emerald-300 font-mono font-semibold">
-                                        {account.token?.project_id}
+                                        {accountProjectId(account)}
                                     </span>
                                 ) : (
                                     <span className="text-xs px-2 py-0.5 rounded-md bg-gray-200 dark:bg-base-300 text-gray-600 dark:text-gray-400 font-mono">
@@ -887,7 +889,7 @@ export default function AccountDetailsDialog({
                             <button
                                 className="btn btn-primary btn-sm px-3 text-xs"
                                 onClick={saveProjectId}
-                                disabled={savingProjectId || fetchingProjectId || projectIdInput.trim() === visibleProjectId(account.token?.project_id)}
+                                disabled={savingProjectId || fetchingProjectId || projectIdInput.trim() === visibleProjectId(accountProjectId(account))}
                             >
                                 {savingProjectId ? t('common.saving') : t('common.save')}
                             </button>
