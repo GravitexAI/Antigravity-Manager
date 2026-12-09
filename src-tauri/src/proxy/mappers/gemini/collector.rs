@@ -57,6 +57,8 @@ where
     let mut usage_metadata: Option<Value> = None;
     // [GravitexAI] 顶层的 modelVersion、responseId 等字段原样保留（官方只收 candidates 和 usageMetadata，会丢掉）
     let mut top_level_fields = serde_json::Map::new();
+    // [GravitexAI] 候选级的 safetyRatings、citationMetadata、finishMessage、groundingMetadata、logprobs 等同样保留
+    let mut candidate_fields = serde_json::Map::new();
     let mut finish_reason: Option<String> = None;
     let mut stream_error: Option<Value> = None;
     let mut line_buffer = bytes::BytesMut::new();
@@ -122,6 +124,13 @@ where
                         actual_data.get("candidates").and_then(|c| c.as_array())
                     {
                         if let Some(candidate) = candidates.first() {
+                            if let Some(obj) = candidate.as_object() {
+                                for (k, v) in obj {
+                                    if k != "content" && k != "finishReason" {
+                                        candidate_fields.insert(k.clone(), v.clone());
+                                    }
+                                }
+                            }
                             // Update finish reason if present
                             if let Some(fr) = candidate.get("finishReason").and_then(|v| v.as_str())
                             {
@@ -285,6 +294,11 @@ where
     if let Some(usage) = usage_metadata {
         collected_response["usageMetadata"] = usage;
     }
+    if let Some(cand) = collected_response["candidates"][0].as_object_mut() {
+        for (k, v) in candidate_fields {
+            cand.insert(k, v);
+        }
+    }
     if let Some(obj) = collected_response.as_object_mut() {
         for (k, v) in top_level_fields {
             obj.insert(k, v);
@@ -375,6 +389,21 @@ mod tests {
         assert_eq!(parts.len(), 1);
         assert_eq!(parts[0]["text"], "17 * 23 = 391");
         assert_eq!(parts[0]["thoughtSignature"], "SIG123");
+    }
+
+    #[tokio::test]
+    async fn test_collect_keeps_candidate_level_fields() {
+        let chunks = vec![
+            "data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"hi\"}],\"role\":\"model\"},\"safetyRatings\":[{\"category\":\"X\"}]}]}\n\n",
+            "data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"!\"}],\"role\":\"model\"},\"finishReason\":\"MAX_TOKENS\",\"finishMessage\":\"cut\",\"citationMetadata\":{\"citations\":[]}}]}\n\n",
+        ];
+        let byte_stream = stream::iter(chunks.into_iter().map(|c| Ok::<Bytes, io::Error>(Bytes::from(c))));
+        let resp = collect_stream_to_json(byte_stream, "sess-cand").await.unwrap();
+        let cand = &resp["candidates"][0];
+        assert_eq!(cand["finishReason"], "MAX_TOKENS");
+        assert_eq!(cand["finishMessage"], "cut");
+        assert_eq!(cand["safetyRatings"][0]["category"], "X");
+        assert!(cand.get("citationMetadata").is_some());
     }
 
     #[tokio::test]

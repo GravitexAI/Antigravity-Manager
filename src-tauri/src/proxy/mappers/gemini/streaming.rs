@@ -29,6 +29,8 @@ pub struct GeminiStreamHandler {
     has_content: bool,
     has_thinking: bool,
     is_thinking_active: bool,
+    // [GravitexAI] 客户端没要 includeThoughts 时不下发思考文本（Manager 出站总会开 includeThoughts）
+    hide_thoughts: bool,
 }
 
 impl GeminiStreamHandler {
@@ -60,8 +62,52 @@ impl GeminiStreamHandler {
             has_content: false,
             has_thinking: false,
             is_thinking_active: false,
+            hide_thoughts: false,
         }
     }
+
+    /// [GravitexAI] 客户端没有传 includeThoughts: true 时调用，对齐官方：响应里不带思考文本，签名保留
+    pub fn with_hide_thoughts(mut self, hide: bool) -> Self {
+        self.hide_thoughts = hide;
+        self
+    }
+}
+
+/// [GravitexAI] 去掉思考文本：带签名的思考块改成 `{"text":"","thoughtSignature":...}`，不带签名的直接删。
+/// 返回 false 表示整个数据块已经没有需要下发的内容（无 parts、无结束原因、无用量）
+fn strip_thought_parts(resp: &mut Value) -> bool {
+    let mut keep = resp.as_object().map_or(true, |o| {
+        o.keys().any(|k| k != "candidates" && k != "modelVersion" && k != "responseId" && k != "createTime")
+    });
+    if let Some(cands) = resp.get_mut("candidates").and_then(|c| c.as_array_mut()) {
+        for cand in cands.iter_mut() {
+            if let Some(parts) = cand
+                .get_mut("content")
+                .and_then(|c| c.get_mut("parts"))
+                .and_then(|p| p.as_array_mut())
+            {
+                parts.retain_mut(|part| {
+                    if part.get("thought").and_then(|v| v.as_bool()) != Some(true) {
+                        return true;
+                    }
+                    match part.get("thoughtSignature").cloned() {
+                        Some(sig) => {
+                            *part = serde_json::json!({ "text": "", "thoughtSignature": sig });
+                            true
+                        }
+                        None => false,
+                    }
+                });
+                if !parts.is_empty() {
+                    keep = true;
+                }
+            }
+            if cand.as_object().map_or(false, |o| o.keys().any(|k| k != "content" && k != "index")) {
+                keep = true;
+            }
+        }
+    }
+    keep
 }
 
 impl ProtocolStreamHandler for GeminiStreamHandler {
@@ -188,6 +234,16 @@ impl ProtocolStreamHandler for GeminiStreamHandler {
 
         // 注入工具调用 ID
         crate::proxy::mappers::gemini::wrapper::inject_ids_to_response(&mut json, &self.model_name);
+
+        if self.hide_thoughts {
+            let target = match json.get_mut("response") {
+                Some(inner) => inner,
+                None => &mut json,
+            };
+            if !strip_thought_parts(target) {
+                return Vec::new();
+            }
+        }
 
         // 解包 v1internal 信封
         if let Some(inner) = json.get_mut("response").map(|v| v.take()) {
@@ -333,6 +389,25 @@ impl ProtocolStreamHandler for GeminiStreamHandler {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // [GravitexAI] 客户端没要思考文本：纯思考块整块不发，带签名的思考块只留签名，正文不动
+    #[test]
+    fn strip_thought_parts_keeps_signature_and_text() {
+        let mut only_thought = serde_json::json!({"candidates":[{"content":{"role":"model","parts":[{"thought":true,"text":"thinking"}]}}],"modelVersion":"m","responseId":"r"});
+        assert!(!strip_thought_parts(&mut only_thought));
+
+        let mut mixed = serde_json::json!({"candidates":[{"content":{"role":"model","parts":[
+            {"thought":true,"text":"thinking","thoughtSignature":"SIG"},
+            {"text":"answer"}
+        ]}}]});
+        assert!(strip_thought_parts(&mut mixed));
+        let parts = mixed["candidates"][0]["content"]["parts"].as_array().unwrap();
+        assert_eq!(parts[0], serde_json::json!({"text":"","thoughtSignature":"SIG"}));
+        assert_eq!(parts[1]["text"], "answer");
+
+        let mut usage_only = serde_json::json!({"candidates":[{"content":{"role":"model","parts":[{"thought":true,"text":"x"}]},"finishReason":"STOP"}],"usageMetadata":{"totalTokenCount":1}});
+        assert!(strip_thought_parts(&mut usage_only));
+    }
     use futures::StreamExt;
 
     fn test_gemini_handler() -> GeminiStreamHandler {

@@ -148,6 +148,18 @@ pub async fn handle_generate(
         .await;
     }
     let client_wants_stream = method == "streamGenerateContent";
+    // [GravitexAI] Manager 出站总会打开 includeThoughts；客户端自己没要时，响应里去掉思考文本，对齐官方行为
+    let client_hides_thoughts = {
+        let tc = body
+            .get("generationConfig")
+            .or_else(|| body.get("generation_config"))
+            .and_then(|gc| gc.get("thinkingConfig").or_else(|| gc.get("thinking_config")));
+        tc.and_then(|tc| tc.get("includeThoughts").or_else(|| tc.get("include_thoughts")))
+            .and_then(|v| v.as_bool())
+            != Some(true)
+            // 画图模型不传 includeThoughts 也会返回思考块（Google 直连同样如此），原样透传
+            && !model_name.to_lowercase().contains("image")
+    };
     // [AUTO-CONVERSION] 强制内部流式化
     let force_stream_internally = !client_wants_stream;
     let is_stream = client_wants_stream || force_stream_internally;
@@ -764,7 +776,8 @@ pub async fn handle_generate(
                     Some(token_manager.clone()),
                     account_id.clone(),
                     mapped_model.clone(),
-                );
+                )
+                .with_hide_thoughts(client_hides_thoughts);
                 let upstream_stream = response_stream.map(|r| r.map_err(|e| e.to_string()));
                 let lifecycle_stream = crate::proxy::pipeline::run_stream_lifecycle(
                     Box::pin(upstream_stream),
