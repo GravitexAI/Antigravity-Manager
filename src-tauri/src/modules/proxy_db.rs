@@ -1069,7 +1069,8 @@ pub fn save_thinking_record_with_anchor(
     visible: &str,
     context_anchor: Option<&str>,
 ) -> Result<(), String> {
-    if session_key.is_empty() {
+    // [GravitexAI] ZDR Token 的思考内容只留内存，不落盘
+    if session_key.is_empty() || crate::proxy::zdr::is_zdr_session_key(session_key) {
         return Ok(());
     }
     let conn = thinking_db()?;

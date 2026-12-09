@@ -36,6 +36,7 @@ pub mod text_scheduler; // 文本请求账号级并发与 RPM 调度器
 pub mod thinking_store; // 服务端完整思考块存储
 pub mod upstream; // 上游客户端
 pub mod video; // 视频处理模块
+pub mod zdr; // [GravitexAI] 按用户 Token 的 ZDR（零数据留存）
 
 pub use cache_profile::{cache_profile, CacheProfile};
 pub use config::get_stream_timeout_config;

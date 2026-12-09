@@ -207,6 +207,9 @@ const COMMAND_MAPPING: Record<string, { url: string; method: 'GET' | 'POST' | 'D
   'update_user_token': { url: '/api/user-tokens/:id', method: 'PATCH' },
   'get_user_token_stats': { url: '/api/user-tokens/:id/stats', method: 'GET' },
   'get_user_tokens_ranking': { url: '/api/user-tokens/ranking', method: 'GET' },
+  // [GravitexAI] 按 Token 开关 ZDR（零数据留存）
+  'list_zdr_tokens': { url: '/api/user-tokens/zdr', method: 'GET' },
+  'set_zdr_token': { url: '/api/user-tokens/:id/zdr', method: 'POST' },
 
   // Proxy Pool (Web Mode Fix)
   'get_proxy_pool_config': { url: '/api/proxy/pool/config', method: 'GET' },

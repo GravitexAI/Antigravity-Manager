@@ -68,6 +68,8 @@ export interface StructuredPayloadData {
     };
     // [GravitexAI] 响应元信息：模型版本、响应 ID、结束原因等（后端简要版报文的 response_meta）
     responseMeta?: Record<string, unknown>;
+    // [GravitexAI] 该请求来自 ZDR Token，内容未记录
+    zdr?: boolean;
 }
 
 /**
@@ -386,12 +388,16 @@ export function parsePayloadToStructured(rawJsonText: string, isResponse: boolea
     if (isResponse && obj.response_meta && typeof obj.response_meta === 'object') {
         data.responseMeta = obj.response_meta;
     }
+    if (isResponse && obj._zdr === true) {
+        data.zdr = true;
+    }
 
     // 判断是否具备结构化要素
     if (
         data.systemPrompt ||
         data.messages.length > 0 ||
         data.responseMeta ||
+        data.zdr ||
         data.tools.length > 0 ||
         data.config.model
     ) {
@@ -497,6 +503,12 @@ export const StructuredPayloadView: React.FC<StructuredPayloadViewProps> = ({
 
             {/* 结构化滚动区域 */}
             <div className="flex-1 min-h-0 overflow-y-auto p-3.5 space-y-3">
+                {parsed.zdr && (
+                    <div className="rounded-xl border border-emerald-200 dark:border-emerald-900/50 bg-emerald-50/60 dark:bg-emerald-950/20 px-3 py-2 text-xs text-emerald-800 dark:text-emerald-300">
+                        {t('monitor.details.zdr_notice', 'ZDR（零数据留存）：这个 Token 不记录请求和响应内容，只保留用量和响应 ID')}
+                    </div>
+                )}
+
                 {/* [GravitexAI] 响应元信息卡片 */}
                 {parsed.responseMeta && Object.keys(parsed.responseMeta).length > 0 && (
                     <div className="rounded-xl border border-gray-200/90 dark:border-base-300 bg-white dark:bg-base-200 shadow-2xs overflow-hidden text-xs">

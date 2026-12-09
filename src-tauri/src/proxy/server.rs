@@ -1159,6 +1159,15 @@ impl AxumServer {
                 get(admin_list_user_tokens).post(admin_create_user_token),
             )
             .route("/user-tokens/summary", get(admin_get_user_token_summary))
+            // [GravitexAI] 按 Token 开关 ZDR（零数据留存）
+            .route(
+                "/user-tokens/zdr",
+                get(crate::proxy::zdr::admin_list_zdr_tokens),
+            )
+            .route(
+                "/user-tokens/:id/zdr",
+                post(crate::proxy::zdr::admin_set_zdr_token),
+            )
             .route("/user-tokens/ranking", get(admin_get_user_tokens_ranking))
             .route("/user-tokens/:id/renew", post(admin_renew_user_token))
             .route("/user-tokens/:id/stats", get(admin_get_user_token_stats))

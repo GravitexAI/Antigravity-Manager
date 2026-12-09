@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Plus, Trash2, RefreshCw, Copy, Activity, User, Settings, Shield, Clock, Users, BarChart2, AlertTriangle } from 'lucide-react';
+import { Plus, Trash2, RefreshCw, Copy, Activity, User, Settings, Shield, Clock, Users, BarChart2, AlertTriangle, EyeOff } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { request as invoke } from '../utils/request';
 import { showToast } from '../components/common/ToastContainer';
@@ -77,6 +77,32 @@ const UserToken: React.FC = () => {
     const [newAllowedAccountIds, setNewAllowedAccountIds] = useState<string[]>([]);
     const [newModelAccess, setNewModelAccess] = useState<ModelAccessRule | null>(null);
 
+    // [GravitexAI] 开了 ZDR（零数据留存）的 Token：流量日志只记元数据，思考缓存不落盘
+    const [zdrIds, setZdrIds] = useState<Set<string>>(new Set());
+    const loadZdr = () =>
+        invoke<string[]>('list_zdr_tokens')
+            .then(ids => setZdrIds(new Set(ids)))
+            .catch(() => setZdrIds(new Set()));
+
+    const handleToggleZdr = async (token: UserToken) => {
+        const enable = !zdrIds.has(token.id);
+        if (enable && !window.confirm(t('user_token.zdr_confirm', {
+            defaultValue: '开启 ZDR 后，{{name}} 的请求不再记录请求体、响应体和思考内容，只保留时间、模型、用量和响应 ID。\n\n同时会清除这个 Token 已有的日志正文和思考缓存，无法恢复。确定开启？',
+            name: token.username,
+        }))) {
+            return;
+        }
+        try {
+            await invoke('set_zdr_token', { id: token.id, enabled: enable });
+            showToast(enable
+                ? t('user_token.zdr_enabled', { defaultValue: '已开启 ZDR，历史内容已清除' })
+                : t('user_token.zdr_disabled', { defaultValue: '已关闭 ZDR' }), 'success');
+            loadZdr();
+        } catch (e) {
+            showToast(String(e), 'error');
+        }
+    };
+
     const loadData = async () => {
         setLoading(true);
         try {
@@ -87,6 +113,7 @@ const UserToken: React.FC = () => {
             ]);
             setTokens(tokensData);
             setStats(statsData);
+            loadZdr();
         } catch (e) {
             console.error('Failed to load user tokens', e);
             showToast(t('common.load_failed') || 'Failed to load data', 'error');
@@ -378,7 +405,17 @@ const UserToken: React.FC = () => {
                                                 {token.username.substring(0, 2).toUpperCase()}
                                             </div>
                                             <div>
-                                                <div className="font-semibold text-gray-900 dark:text-white uppercase tracking-wider text-xs">{token.username}</div>
+                                                <div className="font-semibold text-gray-900 dark:text-white uppercase tracking-wider text-xs flex items-center gap-1.5">
+                                                    {token.username}
+                                                    {zdrIds.has(token.id) && (
+                                                        <span
+                                                            className="px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300 text-[9px] font-bold normal-case tracking-normal"
+                                                            title={t('user_token.zdr_badge_tooltip', { defaultValue: '零数据留存：不记录请求和响应内容' })}
+                                                        >
+                                                            ZDR
+                                                        </span>
+                                                    )}
+                                                </div>
                                                 <div className="text-[10px] text-gray-500">{token.description || '-'}</div>
                                             </div>
                                         </div>
@@ -564,6 +601,15 @@ const UserToken: React.FC = () => {
                                                     <li><a className="text-xs py-2" onClick={() => handleRenew(token.id, 'never')}>{t('user_token.expires_never', { defaultValue: 'Never' })}</a></li>
                                                 </ul>
                                             </div>
+                                            <button
+                                                onClick={() => handleToggleZdr(token)}
+                                                className={`p-1.5 rounded-lg transition-colors ${zdrIds.has(token.id) ? 'bg-emerald-50 text-emerald-600 dark:bg-emerald-950/40 dark:text-emerald-300' : 'text-gray-400 hover:bg-gray-100 dark:hover:bg-base-200 hover:text-emerald-600'}`}
+                                                title={zdrIds.has(token.id)
+                                                    ? t('user_token.zdr_turn_off', { defaultValue: '已开启 ZDR（零数据留存），点击关闭' })
+                                                    : t('user_token.zdr_turn_on', { defaultValue: '开启 ZDR（零数据留存）：只记元数据，不记请求和响应内容' })}
+                                            >
+                                                <EyeOff size={14} />
+                                            </button>
                                             <button
                                                 onClick={() => handleDelete(token.id)}
                                                 className="p-1.5 hover:bg-red-50 dark:hover:bg-red-900/20 rounded-lg text-gray-400 hover:text-red-500 transition-colors"

@@ -78,6 +78,25 @@
 - **说明**：`usageMetadata.trafficType` 是 Vertex 才有的字段，企业接口（businessaicode）上游本身就不返回，不是我们丢的
 - **合并注意**：官方如果重写 collector，要确认这两个问题是否已修，没修就把三处挪过去
 
+### 1.2.3 按用户 Token 的 ZDR（零数据留存，12-09）
+
+- **效果**：开了 ZDR 的 Token，流量日志不存请求体、转出报文、响应正文和思考内容，只留时间、模型、状态、耗时、用量、账号、IP、日志 ID 和 `response_meta` 里的标识字段（modelVersion / responseId / finishReason / id / model 等，groundingMetadata 之类可能带内容的不留），响应体带 `"_zdr": true`；思考缓存只留内存、不写 `thinking_store.db`。开启时会把这个 Token 已有的日志正文（按 username 匹配）和思考缓存清掉，不可恢复
+- **新增文件**：`src-tauri/src/proxy/zdr.rs`（名单、日志脱敏、思考缓存拦截、管理接口、测试）。名单存 `~/.antigravity_tools/zdr_tokens.json`，不改官方 `user_tokens` 表
+- **改动的官方文件**：
+
+| 文件 | 改动 |
+|---|---|
+| `src-tauri/src/proxy/mod.rs` | `pub mod zdr;` |
+| `src-tauri/src/proxy/middleware/monitor.rs` | 4 处 `monitor.log_request(log)` 前加 `zdr::apply_to_log(&user_token_identity, &mut log)` |
+| `src-tauri/src/modules/proxy_db.rs` | `save_thinking_record_with_anchor` 开头：`zdr::is_zdr_session_key` 命中直接返回（会话键前缀 = sha256(token_id) 前 16 位，与 `thinking_store::tenant_component` 一致） |
+| `src-tauri/src/proxy/server.rs` | 路由 `GET /user-tokens/zdr`、`POST /user-tokens/:id/zdr` |
+| `src/utils/request.ts` | `list_zdr_tokens`、`set_zdr_token` |
+| `src/pages/UserToken.tsx` | 用户名旁 ZDR 徽标、操作列 ZDR 开关（开启前二次确认） |
+| `src/components/proxy/StructuredPayloadView.tsx` | 响应带 `_zdr` 时显示"未记录内容"提示 |
+
+- **合并注意**：官方若改了思考缓存的租户算法（`tenant_component`），`zdr::tenant_hash` 要跟着改，否则思考内容会照常落盘
+- **验证（12-09）**：临时建两个 Token，一个开 ZDR：其日志无请求/转出报文、响应只有元数据，暗号文本搜不到，思考缓存 0 条；另一个照常记录、思考缓存 2 条；对它开 ZDR 后历史 2 条正文、2 条思考缓存被清空；不存在的 Token 返回 token not found。测试 Token 已删
+
 ### 1.3 仓库内文档（不进官方，合并一般不冲突）
 
 | 文件 | 内容 |
@@ -134,6 +153,9 @@ grep -c "tier === 'enterprise'" src/components/dashboard/CurrentAccount.tsx     
 grep -c "^ *{ path: '/apikey-fun'" src/components/navbar/Navbar.tsx src/pages/Settings.tsx  # 预期：都是 0
 grep -c "top_level_fields" src-tauri/src/proxy/mappers/gemini/collector.rs           # 预期：≥ 3
 grep -c "candidate_fields" src-tauri/src/proxy/mappers/gemini/collector.rs           # 预期：≥ 3
+grep -c "zdr::apply_to_log" src-tauri/src/proxy/middleware/monitor.rs              # 预期：4
+grep -c "zdr::is_zdr_session_key" src-tauri/src/modules/proxy_db.rs               # 预期：1
+cd src-tauri && cargo test --lib proxy::zdr && cd ..                              # 预期：2 passed
 grep -c "collect_response_meta" src-tauri/src/proxy/middleware/monitor.rs  # 预期：≥ 4
 grep -c "response_meta" src-tauri/src/proxy/payload_audit.rs src/components/proxy/concisePayload.ts  # 预期：各 ≥ 1
 grep -c "SHOW_CLIENT_SWITCH" src/components/accounts/AccountSwitchMenu.tsx src/components/accounts/AccountActionsModal.tsx src/pages/Dashboard.tsx  # 预期：各 ≥ 1
