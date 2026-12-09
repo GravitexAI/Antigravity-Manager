@@ -60,3 +60,12 @@ Manager 已为这个账号开启企业接口（`businessaicode`），所有生�
 3. token 的分组必须在用户的可用分组里，否则报 `Unauthorized to access group`
 4. **测试时要钉住渠道**：`bingyu_vip` 分组里还有别的渠道提供同名模型且优先级更高，直接调用会被分到别的渠道。管理员 token 在 key 后加 `-735`（如 `sk-xxx-735`）可以强制走渠道 735
 5. 渠道测试"测试所有模型"时，Antigravity `/v1/models` 列出的是静态目录，不代表账号真有；以实测通过为准
+
+## 用量对账（12-09）
+
+测试环境钉渠道 735，客户端收到的 usage、Manager `proxy_logs.db`、gravitex `logs` 三方逐单比对，25 单全部一致，扣费按价格手算全部吻合。
+
+- 覆盖：非流式 15 单（7 个模型 × 2 协议 + 画图）；流式 OpenAI / v1beta；约 4 万 token 长输入；同一长输入重发；3.1-pro 17 万（低价档）与 23 万（高价档）
+- 输出 token 含思考 token，两边口径一致
+- 隐式缓存会生效：同一 4 万 token 输入第二次命中 32749，gravitex 按缓存价计费（3.1-pro 该单 14236，不命中约 43812）
+- carbon / argon / neon / hydrogen 输入会多约 31 token，是 Manager 注入的系统提示词，两边记录一致
