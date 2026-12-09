@@ -186,6 +186,13 @@ export default function AccountDetailsDialog({
         return { priority: base, model_priorities: mp };
     }, [priorityInput, geminiPriorityInput, claudePriorityInput, specificPriorityInputs, account?.priority]);
 
+    // [GravitexAI] 下拉选项：识别成功过的企业项目（hook 必须放在提前 return 之前）
+    const [knownProjects, setKnownProjects] = useState<string[]>([]);
+    useEffect(() => {
+        if (!account?.id) return;
+        listBusinessProjects().then(setKnownProjects).catch(() => setKnownProjects([]));
+    }, [account?.id]);
+
     if (!account) return null;
 
     const currentGeminiStr =
@@ -390,13 +397,6 @@ export default function AccountDetailsDialog({
     const sortedSpecificDraftKeys = Object.keys(specificPriorityInputs).sort((a, b) =>
         a.localeCompare(b)
     );
-
-    // [GravitexAI] 下拉选项：识别成功过的企业项目
-    const [knownProjects, setKnownProjects] = useState<string[]>([]);
-    useEffect(() => {
-        if (!account?.id) return;
-        listBusinessProjects().then(setKnownProjects).catch(() => setKnownProjects([]));
-    }, [account?.id]);
 
     const saveProjectId = async () => {
         if (!onUpdateProjectId) return;
