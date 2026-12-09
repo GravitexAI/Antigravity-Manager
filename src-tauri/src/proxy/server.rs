@@ -1053,6 +1053,10 @@ impl AxumServer {
             )
             // [GravitexAI] Gemini Enterprise 企业接口配置
             .route(
+                "/business-projects",
+                get(crate::proxy::upstream::business::admin_list_projects),
+            )
+            .route(
                 "/accounts/:accountId/business-route",
                 get(crate::proxy::upstream::business::admin_get_business_route)
                     .post(crate::proxy::upstream::business::admin_set_business_route),
@@ -4179,6 +4183,10 @@ async fn admin_update_account_project_id(
     Path(account_id): Path<String>,
     Json(payload): Json<AccountProjectIdRequest>,
 ) -> Result<impl IntoResponse, (StatusCode, Json<ErrorResponse>)> {
+    // [GravitexAI] 先识别企业项目：是企业项目才保存并开启企业接口，填错直接报错不保存
+    crate::proxy::upstream::business::apply_project(&account_id, payload.project_id.as_deref())
+        .await
+        .map_err(|e| (StatusCode::BAD_REQUEST, Json(ErrorResponse { error: e })))?;
     crate::modules::account::update_account_project_id(&account_id, payload.project_id.clone())
         .map_err(|e| {
             (
@@ -4188,41 +4196,39 @@ async fn admin_update_account_project_id(
         })?;
     state
         .token_manager
-        .update_account_project_id(&account_id, payload.project_id.clone());
-    // [GravitexAI] 填了项目 ID 就自动识别 Gemini Enterprise 套餐，开/关企业接口
-    sync_business_route(&state, &account_id, payload.project_id.as_deref()).await;
+        .update_account_project_id(&account_id, payload.project_id);
+    reload_business_account(&state, &account_id).await;
     Ok(StatusCode::OK)
 }
 
-/// [GravitexAI] 项目 ID 变化后同步企业接口路由；识别失败只记日志，不影响项目 ID 保存
-async fn sync_business_route(state: &AppState, account_id: &str, project_id: Option<&str>) {
-    match crate::proxy::upstream::business::sync_route_for_project(account_id, project_id).await {
-        Ok(_) => {
-            if let Err(e) = state.token_manager.reload_account(account_id).await {
-                tracing::warn!("[Business] Failed to reload account {}: {}", account_id, e);
-            }
-        }
-        Err(e) => tracing::warn!("[Business] Route sync failed for {}: {}", account_id, e),
-    }
-}
-
+/// [GravitexAI] "自动获取"改为从已识别过的企业项目里找，不再返回官方的 `aicode-consumers`
 async fn admin_auto_fetch_account_project_id(
     State(state): State<AppState>,
     Path(account_id): Path<String>,
 ) -> Result<impl IntoResponse, (StatusCode, Json<serde_json::Value>)> {
-    let pid = crate::modules::account::auto_fetch_account_project_id(&account_id)
+    let pid = crate::proxy::upstream::business::auto_detect_project(&account_id)
         .await
-        .map_err(|e| {
+        .map_err(|e| (StatusCode::BAD_REQUEST, Json(serde_json::json!({ "error": e }))))?;
+    crate::modules::account::update_account_project_id(&account_id, Some(pid.clone())).map_err(
+        |e| {
             (
                 StatusCode::INTERNAL_SERVER_ERROR,
                 Json(serde_json::json!({ "error": e })),
             )
-        })?;
+        },
+    )?;
     state
         .token_manager
         .update_account_project_id(&account_id, Some(pid.clone()));
-    sync_business_route(&state, &account_id, Some(&pid)).await;
+    reload_business_account(&state, &account_id).await;
     Ok(Json(serde_json::json!(pid)))
+}
+
+/// [GravitexAI] 企业接口开关后让运行中的号池拿到新配额
+async fn reload_business_account(state: &AppState, account_id: &str) {
+    if let Err(e) = state.token_manager.reload_account(account_id).await {
+        tracing::warn!("[Business] Failed to reload account {}: {}", account_id, e);
+    }
 }
 
 async fn admin_update_account_label(

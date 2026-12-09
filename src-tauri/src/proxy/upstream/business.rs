@@ -332,6 +332,7 @@ pub async fn admin_set_business_route(
 
     set_route(&account_id, Some(route.clone()))
         .map_err(|e| err(StatusCode::INTERNAL_SERVER_ERROR, e))?;
+    remember_project(&route.project);
     clear_cloudcode_quota_groups(&account_id)
         .map_err(|e| err(StatusCode::INTERNAL_SERVER_ERROR, e))?;
     Ok(Json(serde_json::json!({ "route": route, "models": models })))
@@ -340,12 +341,116 @@ pub async fn admin_set_business_route(
 /// 自动识别时依次尝试的套餐，高档优先。套餐不匹配时 fetchConfig 会返回 4xx。
 const TIER_CANDIDATES: &[&str] = &["gcp-ge-ultra-tier", "gcp-ge-plus-tier", "gcp-ge-standard-tier"];
 
-/// 账号保存项目 ID 后调用：用该项目逐个试套餐，能拿到模型清单就开启企业接口并刷新配额。
+/// 识别成功过的企业项目（只增不减），供界面下拉和"自动获取"使用
+const PROJECTS_FILE: &str = "business_projects.json";
+
+fn projects_path() -> Option<PathBuf> {
+    crate::modules::account::get_data_dir()
+        .ok()
+        .map(|dir| dir.join(PROJECTS_FILE))
+}
+
+fn stored_projects() -> Vec<String> {
+    projects_path()
+        .and_then(|p| std::fs::read_to_string(p).ok())
+        .and_then(|raw| serde_json::from_str(&raw).ok())
+        .unwrap_or_default()
+}
+
+/// 已知的企业项目：记录过的项目 + 当前各账号正在用的项目，去重排序
+pub fn known_projects() -> Vec<String> {
+    let mut projects = stored_projects();
+    if let Ok(routes) = ROUTES.read() {
+        projects.extend(routes.values().map(|r| r.project.clone()));
+    }
+    projects.sort();
+    projects.dedup();
+    projects
+}
+
+fn remember_project(project: &str) {
+    // 只看文件里记过的，不能算上正在用的路由，否则刚开启的项目永远写不进文件
+    let mut projects = stored_projects();
+    if projects.iter().any(|p| p == project) {
+        return;
+    }
+    projects.push(project.to_string());
+    projects.sort();
+    if let Some(path) = projects_path() {
+        let tmp = path.with_extension("json.tmp");
+        let ok = serde_json::to_string_pretty(&projects)
+            .map_err(|e| e.to_string())
+            .and_then(|raw| std::fs::write(&tmp, raw).map_err(|e| e.to_string()))
+            .and_then(|_| std::fs::rename(&tmp, &path).map_err(|e| e.to_string()));
+        if let Err(e) = ok {
+            tracing::warn!("[Business] Failed to remember project {}: {}", project, e);
+        }
+    }
+}
+
+enum Detection {
+    /// 该项目是账号的企业项目
+    Enterprise(BusinessRoute),
+    /// Google 明确拒绝（套餐不符、没权限、项目不存在）
+    NotEnterprise(String),
+    /// Google 临时故障，无法判断
+    Unavailable(String),
+}
+
+/// 用该项目逐个试套餐，拿到模型清单即为企业项目
+async fn detect(account_id: &str, project: &str, access_token: &str) -> Detection {
+    let mut errors: Vec<String> = Vec::new();
+    let mut transient = false;
+    for tier in TIER_CANDIDATES {
+        let route = BusinessRoute {
+            project: project.to_string(),
+            tier: tier.to_string(),
+        };
+        match fetch_experiences_with_retry(access_token, &route, Some(account_id)).await {
+            Ok(exps) if !exps.is_empty() => return Detection::Enterprise(route),
+            Ok(_) => errors.push(format!("{}: no models", tier)),
+            Err(e) => {
+                transient |= is_transient_error(&e);
+                errors.push(format!("{}: {}", tier, e));
+            }
+        }
+    }
+    let detail = errors.join(" | ");
+    if transient {
+        Detection::Unavailable(detail)
+    } else {
+        Detection::NotEnterprise(detail)
+    }
+}
+
+async fn fresh_access_token(account_id: &str) -> Result<String, String> {
+    let account = crate::modules::account::load_account(account_id)?;
+    let token = crate::modules::oauth::ensure_fresh_token(&account.token, Some(account_id)).await?;
+    Ok(token.access_token)
+}
+
+/// 开启企业接口：保存路由、清旧配额分组、记住项目、刷新配额
+async fn enable_route(account_id: &str, route: &BusinessRoute) -> Result<(), String> {
+    set_route(account_id, Some(route.clone()))?;
+    clear_cloudcode_quota_groups(account_id)?;
+    remember_project(&route.project);
+    crate::modules::account::refresh_accounts_quotas_by_ids(&[account_id.to_string()]).await?;
+    tracing::info!(
+        "[Business] Enterprise route enabled for {}: project={}, tier={}",
+        account_id,
+        route.project,
+        route.tier
+    );
+    Ok(())
+}
+
+/// 账号保存项目 ID 前调用，返回 Err 时调用方不保存项目 ID。
 ///
 /// - 项目为空：关闭企业接口
-/// - 不是企业号（各套餐都失败）：关闭企业接口，账号按普通号使用；
-///   但若原本就是这个项目的企业路由，视为临时故障，保留不动
-pub async fn sync_route_for_project(
+/// - 是企业项目：自动识别套餐并开启企业接口
+/// - 不是企业项目：拒绝保存，避免被官方逻辑改成 `aicode-consumers`
+/// - Google 临时故障：原本就是这个项目的企业路由则保留，否则让用户稍后重试
+pub async fn apply_project(
     account_id: &str,
     project: Option<&str>,
 ) -> Result<Option<BusinessRoute>, String> {
@@ -358,54 +463,61 @@ pub async fn sync_route_for_project(
         return Ok(None);
     };
 
-    let account = crate::modules::account::load_account(account_id)?;
-    let token = crate::modules::oauth::ensure_fresh_token(&account.token, Some(account_id)).await?;
-
-    let mut errors: Vec<String> = Vec::new();
-    for tier in TIER_CANDIDATES {
-        let route = BusinessRoute {
-            project: project.to_string(),
-            tier: tier.to_string(),
-        };
-        match fetch_experiences_with_retry(&token.access_token, &route, Some(account_id)).await {
-            Ok(exps) if !exps.is_empty() => {
-                set_route(account_id, Some(route.clone()))?;
-                clear_cloudcode_quota_groups(account_id)?;
-                crate::modules::account::refresh_accounts_quotas_by_ids(&[account_id.to_string()])
-                    .await?;
-                tracing::info!(
-                    "[Business] Auto-detected enterprise route for {}: project={}, tier={}, models={}",
-                    account_id,
-                    route.project,
-                    route.tier,
-                    exps.len()
-                );
-                return Ok(Some(route));
-            }
-            Ok(_) => errors.push(format!("{}: no models", tier)),
-            Err(e) => errors.push(format!("{}: {}", tier, e)),
+    let access_token = fresh_access_token(account_id).await?;
+    match detect(account_id, project, &access_token).await {
+        Detection::Enterprise(route) => {
+            enable_route(account_id, &route).await?;
+            Ok(Some(route))
+        }
+        Detection::Unavailable(detail) if existing.as_ref().is_some_and(|r| r.project == project) => {
+            tracing::warn!(
+                "[Business] Detection unavailable for {}, keeping existing route: {}",
+                account_id,
+                detail
+            );
+            Ok(existing)
+        }
+        Detection::Unavailable(detail) => {
+            tracing::warn!("[Business] Detection unavailable for {}: {}", account_id, detail);
+            Err("Google 服务暂时不可用，无法确认这个项目，请稍后再试".to_string())
+        }
+        Detection::NotEnterprise(detail) => {
+            tracing::info!(
+                "[Business] Project {} is not an enterprise project for {}: {}",
+                project,
+                account_id,
+                detail
+            );
+            Err(format!(
+                "项目 {} 不是这个账号的 Gemini Enterprise 项目，没有保存。请核对项目 ID（官方 Antigravity 客户端账号页可以看到）",
+                project
+            ))
         }
     }
-    let last_err = errors.join(" | ");
+}
 
-    if existing.as_ref().is_some_and(|r| r.project == project) {
-        tracing::warn!(
-            "[Business] Enterprise detection failed for {} but keeping existing route: {}",
-            account_id,
-            last_err
-        );
-        return Ok(existing);
+/// "自动获取"：拿已知的企业项目逐个试，找到就开启企业接口并返回项目 ID
+pub async fn auto_detect_project(account_id: &str) -> Result<String, String> {
+    let projects = known_projects();
+    if projects.is_empty() {
+        return Err("还没有登记过企业项目，请手动填写一次项目 ID（官方 Antigravity 客户端账号页可以看到）".to_string());
     }
-    if existing.is_some() {
-        disable_route(account_id).await?;
+    let access_token = fresh_access_token(account_id).await?;
+    for project in &projects {
+        if let Detection::Enterprise(route) = detect(account_id, project, &access_token).await {
+            enable_route(account_id, &route).await?;
+            return Ok(route.project);
+        }
     }
-    tracing::info!(
-        "[Business] Account {} is not an enterprise account for project {}: {}",
-        account_id,
-        project,
-        last_err
-    );
-    Ok(None)
+    Err(format!(
+        "已登记的 {} 个企业项目都不属于这个账号，可能是新组织的号，请手动填写一次项目 ID（官方 Antigravity 客户端账号页可以看到）",
+        projects.len()
+    ))
+}
+
+/// `GET /api/business-projects`：界面下拉用的已知企业项目
+pub async fn admin_list_projects() -> Json<Value> {
+    Json(serde_json::json!(known_projects()))
 }
 
 /// fetchConfig 遇到 Google 临时故障（5xx、网络错误）时重试，避免把企业号误判成普通号

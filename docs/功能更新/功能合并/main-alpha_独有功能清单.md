@@ -38,10 +38,17 @@
 | 同上 | 同函数，端点循环前 `candidate_endpoints` | 企业账号的端点列表换成企业地址 |
 | `src-tauri/src/modules/quota.rs` | `fetch_quota_with_cache` 开头 | 企业账号走 `business::fetch_quota` 并提前返回 |
 | `src-tauri/src/proxy/server.rs` | 管理路由，`project-id` 路由之后 | `/accounts/:accountId/business-route` |
-| 同上 | `admin_update_account_project_id`、`admin_auto_fetch_account_project_id` 末尾 | 调 `sync_business_route`（12-09，填项目 ID 自动识别企业套餐） |
-| `src-tauri/src/commands/mod.rs` | `update_account_project_id`、`auto_fetch_account_project_id` 末尾 | 同上，桌面版入口 |
+| 同上 | `admin_update_account_project_id` | 保存前先 `business::apply_project`，不是企业项目返回 400 不保存 |
+| 同上 | `admin_auto_fetch_account_project_id` | 整体替换为 `business::auto_detect_project`（不再调官方的，官方会返回 `aicode-consumers`） |
+| 同上 | 管理路由 | `/business-projects`（下拉选项） |
+| `src-tauri/src/commands/mod.rs` | `update_account_project_id`、`auto_fetch_account_project_id` | 同上，桌面版入口 |
+| `src/components/accounts/AccountDetailsDialog.tsx` | 项目 ID 输入框 | `datalist` 下拉；`aicode-consumers` 显示为未设置 |
+| `src/services/accountService.ts`、`src/utils/request.ts` | 末尾 / 命令映射 | `listBusinessProjects` → `GET /api/business-projects` |
+| `src/stores/useAccountStore.ts` | `updateAccountProjectId`、`autoFetchAccountProjectId` | 成功后 `fetchAccounts(true)`，等级和模型立即刷新 |
+| `src/locales/zh.json` | `project_id_hint`、`auto_fetch_failed` | 中文提示改成企业号用法 |
 
-- **自动识别（12-09）**：账号保存项目 ID 时，依次用 ultra / plus / standard 套餐调 fetchConfig，能拿到模型就自动开启企业接口并刷新配额；都失败就按普通号处理。Google 临时故障（5xx、网络错误）会重试，原本就是该项目的企业路由识别失败时保留不动
+- **自动识别（12-09）**：保存项目 ID 时依次用 ultra / plus / standard 套餐调 fetchConfig，能拿到模型就开启企业接口并刷新配额；Google 明确拒绝则报错且不保存（避免被官方刷新改成 `aicode-consumers`）。Google 临时故障（5xx、网络错误）会重试，仍失败时原本就是该项目的企业路由保留不动
+- **项目下拉与自动获取（12-09）**：Google 没有给这个 OAuth 客户端开放列项目的接口（Cloud Resource Manager 未启用、`fetchLicenseLocations` 要先给项目），所以下拉内容是 Manager 自己记住的、识别成功过的企业项目（`business_projects.json`，只增不减）。"自动获取"拿这些项目逐个试。新组织的第一个号仍需手填一次
 - **数据**：`~/.antigravity_tools/business_routes.json`（账号 ID → 项目、套餐）。不在官方账号结构里，token 刷新不会丢
 - **合并注意**：官方如果重构 `call_v1_internal_with_headers_inner` 或 `fetch_quota_with_cache`，要把上面的调用点挪到新位置；如果官方自己支持了 businessaicode，评估后改用官方实现，删掉我们的模块
 
@@ -91,6 +98,8 @@ grep -c "pub mod business" src-tauri/src/proxy/upstream/mod.rs                  
 grep -c "business::route_for_request\|business_route" src-tauri/src/proxy/upstream/client.rs   # 预期：≥ 3
 grep -c "business::route_for_account" src-tauri/src/modules/quota.rs               # 预期：1
 grep -c "business-route" src-tauri/src/proxy/server.rs                             # 预期：1
-grep -c "sync_business_route" src-tauri/src/proxy/server.rs                        # 预期：3
-grep -c "sync_business_route" src-tauri/src/commands/mod.rs                        # 预期：3
+grep -c "business::apply_project\|business::auto_detect_project" src-tauri/src/proxy/server.rs    # 预期：2
+grep -c "business::apply_project\|business::auto_detect_project" src-tauri/src/commands/mod.rs  # 预期：2
+grep -c "business-projects" src-tauri/src/proxy/server.rs                          # 预期：1
+grep -c "business-project-options" src/components/accounts/AccountDetailsDialog.tsx # 预期：2
 cd src-tauri && cargo test --lib proxy::upstream::business                         # 预期：6 passed

@@ -330,6 +330,11 @@ export async function autoFetchAccountProjectId(accountId: string): Promise<stri
     return await invoke('auto_fetch_account_project_id', { accountId });
 }
 
+// [GravitexAI] 识别成功过的企业项目，项目 ID 输入框的下拉选项（仅网页版有）
+export async function listBusinessProjects(): Promise<string[]> {
+    return await invoke('list_business_projects');
+}
+
 // 解除 403 模型冻结
 export async function removeAccountForbiddenModel(accountId: string, model?: string): Promise<boolean> {
     return await invoke('remove_account_forbidden_model', { accountId, model: model || null });

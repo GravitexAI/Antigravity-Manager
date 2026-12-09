@@ -26,6 +26,7 @@ const COMMAND_MAPPING: Record<string, { url: string; method: 'GET' | 'POST' | 'D
   'update_account_priority': { url: '/api/accounts/:accountId/priority', method: 'POST' },
   'update_account_project_id': { url: '/api/accounts/:accountId/project-id', method: 'POST' },
   'auto_fetch_account_project_id': { url: '/api/accounts/:accountId/auto-fetch-project-id', method: 'POST' },
+  'list_business_projects': { url: '/api/business-projects', method: 'GET' }, // [GravitexAI]
   'export_accounts': { url: '/api/accounts/export', method: 'POST' },
   'bind_device_profile': { url: '/api/accounts/:accountId/bind-device', method: 'POST' },
   'get_device_profiles': { url: '/api/accounts/:accountId/device-profiles', method: 'GET' },

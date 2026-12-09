@@ -496,6 +496,8 @@ export const useAccountStore = create<AccountState>((set, get) => ({
 
     updateAccountProjectId: async (accountId, projectId) => {
         await accountService.updateAccountProjectId(accountId, projectId);
+        // [GravitexAI] 后端会按项目开关企业接口并刷新配额，重新拉一次让等级和模型立即显示
+        void get().fetchAccounts(true);
         set(state => ({
             accounts: state.accounts.map(account =>
                 account.id === accountId
@@ -511,6 +513,7 @@ export const useAccountStore = create<AccountState>((set, get) => ({
 
     autoFetchAccountProjectId: async (accountId) => {
         const projectId = await accountService.autoFetchAccountProjectId(accountId);
+        void get().fetchAccounts(true);
         set(state => ({
             accounts: state.accounts.map(account =>
                 account.id === accountId

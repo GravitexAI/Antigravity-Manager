@@ -8,7 +8,11 @@ import { MODEL_CONFIG, sortModels } from '../../config/modelConfig';
 import { isSupportedDisplayModel } from '../../utils/quotaDisplay';
 import { showToast } from '../common/ToastContainer';
 import { copyToClipboard } from '../../utils/clipboard';
-import { updateAccountModelAccess } from '../../services/accountService';
+import { listBusinessProjects, updateAccountModelAccess } from '../../services/accountService';
+
+// [GravitexAI] 官方给免费号自动填的共享项目，不是用户自己的项目，界面上按"未设置"显示
+const SHARED_FREE_PROJECT = 'aicode-consumers';
+const visibleProjectId = (projectId?: string) => (projectId === SHARED_FREE_PROJECT ? '' : projectId || '');
 import {
     buildModelPriorityPickerOptions,
     getCanonicalModelSeriesId,
@@ -101,7 +105,7 @@ export default function AccountDetailsDialog({
         setNewOverridePriority('');
         setInlineEditingModel(null);
         setInlinePriorityDraft('');
-        setProjectIdInput(account?.token?.project_id || '');
+        setProjectIdInput(visibleProjectId(account?.token?.project_id));
         setAccessMode(account?.model_access?.mode || 'all');
         setAccessPatterns(account?.model_access?.patterns ? [...account.model_access.patterns] : []);
         setNewPatternInput('');
@@ -386,6 +390,13 @@ export default function AccountDetailsDialog({
     const sortedSpecificDraftKeys = Object.keys(specificPriorityInputs).sort((a, b) =>
         a.localeCompare(b)
     );
+
+    // [GravitexAI] 下拉选项：识别成功过的企业项目
+    const [knownProjects, setKnownProjects] = useState<string[]>([]);
+    useEffect(() => {
+        if (!account?.id) return;
+        listBusinessProjects().then(setKnownProjects).catch(() => setKnownProjects([]));
+    }, [account?.id]);
 
     const saveProjectId = async () => {
         if (!onUpdateProjectId) return;
@@ -829,9 +840,9 @@ export default function AccountDetailsDialog({
                         <div>
                             <div className="text-sm font-semibold text-gray-800 dark:text-gray-200 flex items-center gap-1.5">
                                 <span>{t('accounts.project_id', 'GCP Project ID')}</span>
-                                {account.token?.project_id ? (
+                                {visibleProjectId(account.token?.project_id) ? (
                                     <span className="text-xs px-2 py-0.5 rounded-md bg-emerald-100 dark:bg-emerald-900/40 text-emerald-700 dark:text-emerald-300 font-mono font-semibold">
-                                        {account.token.project_id}
+                                        {account.token?.project_id}
                                     </span>
                                 ) : (
                                     <span className="text-xs px-2 py-0.5 rounded-md bg-gray-200 dark:bg-base-300 text-gray-600 dark:text-gray-400 font-mono">
@@ -852,7 +863,13 @@ export default function AccountDetailsDialog({
                                 value={projectIdInput}
                                 disabled={savingProjectId || fetchingProjectId}
                                 onChange={event => setProjectIdInput(event.target.value)}
+                                list="business-project-options"
                             />
+                            <datalist id="business-project-options">
+                                {knownProjects.map(project => (
+                                    <option key={project} value={project} />
+                                ))}
+                            </datalist>
                             {onAutoFetchProjectId && (
                                 <button
                                     className="btn btn-outline btn-sm px-2.5 text-xs"
@@ -870,7 +887,7 @@ export default function AccountDetailsDialog({
                             <button
                                 className="btn btn-primary btn-sm px-3 text-xs"
                                 onClick={saveProjectId}
-                                disabled={savingProjectId || fetchingProjectId || projectIdInput.trim() === (account.token?.project_id || '')}
+                                disabled={savingProjectId || fetchingProjectId || projectIdInput.trim() === visibleProjectId(account.token?.project_id)}
                             >
                                 {savingProjectId ? t('common.saving') : t('common.save')}
                             </button>

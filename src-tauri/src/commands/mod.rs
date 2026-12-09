@@ -1706,42 +1706,29 @@ pub async fn update_account_project_id(
     account_id: String,
     project_id: Option<String>,
 ) -> Result<(), String> {
+    // [GravitexAI] 先识别企业项目：是企业项目才保存并开启企业接口，填错直接报错不保存
+    crate::proxy::upstream::business::apply_project(&account_id, project_id.as_deref()).await?;
     modules::account::update_account_project_id(&account_id, project_id.clone())?;
     for tm in proxy_state.active_token_managers().await {
         tm.update_account_project_id(&account_id, project_id.clone());
+        let _ = tm.reload_account(&account_id).await;
     }
-    // [GravitexAI] 填了项目 ID 就自动识别 Gemini Enterprise 套餐，开/关企业接口
-    sync_business_route(&proxy_state, &account_id, project_id.as_deref()).await;
     Ok(())
 }
 
+/// [GravitexAI] "自动获取"改为从已识别过的企业项目里找，不再返回官方的 `aicode-consumers`
 #[tauri::command]
 pub async fn auto_fetch_account_project_id(
     proxy_state: tauri::State<'_, crate::commands::proxy::ProxyServiceState>,
     account_id: String,
 ) -> Result<String, String> {
-    let pid = modules::account::auto_fetch_account_project_id(&account_id).await?;
+    let pid = crate::proxy::upstream::business::auto_detect_project(&account_id).await?;
+    modules::account::update_account_project_id(&account_id, Some(pid.clone()))?;
     for tm in proxy_state.active_token_managers().await {
         tm.update_account_project_id(&account_id, Some(pid.clone()));
+        let _ = tm.reload_account(&account_id).await;
     }
-    sync_business_route(&proxy_state, &account_id, Some(&pid)).await;
     Ok(pid)
-}
-
-/// [GravitexAI] 项目 ID 变化后同步企业接口路由；识别失败只记日志，不影响项目 ID 保存
-async fn sync_business_route(
-    proxy_state: &crate::commands::proxy::ProxyServiceState,
-    account_id: &str,
-    project_id: Option<&str>,
-) {
-    match crate::proxy::upstream::business::sync_route_for_project(account_id, project_id).await {
-        Ok(_) => {
-            for tm in proxy_state.active_token_managers().await {
-                let _ = tm.reload_account(account_id).await;
-            }
-        }
-        Err(e) => tracing::warn!("[Business] Route sync failed for {}: {}", account_id, e),
-    }
 }
 
 pub(crate) fn normalize_and_validate_account_label(
