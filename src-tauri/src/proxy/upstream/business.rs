@@ -337,6 +337,107 @@ pub async fn admin_set_business_route(
     Ok(Json(serde_json::json!({ "route": route, "models": models })))
 }
 
+/// 自动识别时依次尝试的套餐，高档优先。套餐不匹配时 fetchConfig 会返回 4xx。
+const TIER_CANDIDATES: &[&str] = &["gcp-ge-ultra-tier", "gcp-ge-plus-tier", "gcp-ge-standard-tier"];
+
+/// 账号保存项目 ID 后调用：用该项目逐个试套餐，能拿到模型清单就开启企业接口并刷新配额。
+///
+/// - 项目为空：关闭企业接口
+/// - 不是企业号（各套餐都失败）：关闭企业接口，账号按普通号使用；
+///   但若原本就是这个项目的企业路由，视为临时故障，保留不动
+pub async fn sync_route_for_project(
+    account_id: &str,
+    project: Option<&str>,
+) -> Result<Option<BusinessRoute>, String> {
+    let project = project.map(str::trim).filter(|p| !p.is_empty());
+    let existing = route_for_account(account_id);
+    let Some(project) = project else {
+        if existing.is_some() {
+            disable_route(account_id).await?;
+        }
+        return Ok(None);
+    };
+
+    let account = crate::modules::account::load_account(account_id)?;
+    let token = crate::modules::oauth::ensure_fresh_token(&account.token, Some(account_id)).await?;
+
+    let mut errors: Vec<String> = Vec::new();
+    for tier in TIER_CANDIDATES {
+        let route = BusinessRoute {
+            project: project.to_string(),
+            tier: tier.to_string(),
+        };
+        match fetch_experiences_with_retry(&token.access_token, &route, Some(account_id)).await {
+            Ok(exps) if !exps.is_empty() => {
+                set_route(account_id, Some(route.clone()))?;
+                clear_cloudcode_quota_groups(account_id)?;
+                crate::modules::account::refresh_accounts_quotas_by_ids(&[account_id.to_string()])
+                    .await?;
+                tracing::info!(
+                    "[Business] Auto-detected enterprise route for {}: project={}, tier={}, models={}",
+                    account_id,
+                    route.project,
+                    route.tier,
+                    exps.len()
+                );
+                return Ok(Some(route));
+            }
+            Ok(_) => errors.push(format!("{}: no models", tier)),
+            Err(e) => errors.push(format!("{}: {}", tier, e)),
+        }
+    }
+    let last_err = errors.join(" | ");
+
+    if existing.as_ref().is_some_and(|r| r.project == project) {
+        tracing::warn!(
+            "[Business] Enterprise detection failed for {} but keeping existing route: {}",
+            account_id,
+            last_err
+        );
+        return Ok(existing);
+    }
+    if existing.is_some() {
+        disable_route(account_id).await?;
+    }
+    tracing::info!(
+        "[Business] Account {} is not an enterprise account for project {}: {}",
+        account_id,
+        project,
+        last_err
+    );
+    Ok(None)
+}
+
+/// fetchConfig 遇到 Google 临时故障（5xx、网络错误）时重试，避免把企业号误判成普通号
+async fn fetch_experiences_with_retry(
+    access_token: &str,
+    route: &BusinessRoute,
+    account_id: Option<&str>,
+) -> Result<Vec<Value>, String> {
+    let mut attempt = 0;
+    loop {
+        attempt += 1;
+        match fetch_experiences(access_token, route, account_id).await {
+            Err(e) if attempt < 3 && is_transient_error(&e) => {
+                tracing::warn!("[Business] fetchConfig transient failure (attempt {}): {}", attempt, e);
+                tokio::time::sleep(std::time::Duration::from_secs(attempt)).await;
+            }
+            result => return result,
+        }
+    }
+}
+
+fn is_transient_error(err: &str) -> bool {
+    err.starts_with("fetchConfig request failed") || err.starts_with("fetchConfig returned 5")
+}
+
+/// 关闭企业接口并刷新配额，让模型清单回到 cloudcode-pa 的结果
+async fn disable_route(account_id: &str) -> Result<(), String> {
+    set_route(account_id, None)?;
+    crate::modules::account::refresh_accounts_quotas_by_ids(&[account_id.to_string()]).await?;
+    Ok(())
+}
+
 /// 清掉账号在 cloudcode-pa 时期留下的配额分组。
 ///
 /// `Account::update_quota` 在新配额不带分组时会保留旧分组，而企业接口不返回分组，
@@ -356,6 +457,14 @@ fn clear_cloudcode_quota_groups(account_id: &str) -> Result<(), String> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn transient_errors_are_retried_but_license_errors_are_not() {
+        assert!(is_transient_error("fetchConfig returned 503: unavailable"));
+        assert!(is_transient_error("fetchConfig request failed: timeout"));
+        assert!(!is_transient_error("fetchConfig returned 403: license not valid"));
+        assert!(!is_transient_error("fetchConfig returned 400: invalid argument"));
+    }
 
     #[test]
     fn unwraps_envelope_and_keeps_only_supported_fields() {

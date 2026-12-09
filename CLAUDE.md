@@ -37,7 +37,7 @@
 | 谁在用 | Manager（官方版只支持这个） | 官方 Antigravity 客户端处理企业号时 |
 | 对 Gemini Enterprise Plus 号 | 当成免费档：`currentTier=free-tier`，项目被强制为 `aicode-consumers`，carbon/neon/claude 标成 `-disabled` | 按企业套餐 `gcp-ge-plus-tier` 对待，carbon/argon/neon 可用 |
 
-Manager 已支持企业接口（12-08 二开）：给账号配置企业项目后，生成请求改走 `businessaicode`。用法和细节见防丢清单 1.2 及 `docs/功能更新/功能合并/20261208/`。
+Manager 已支持企业接口（12-08 二开）：账号填上企业项目 ID 就自动识别套餐并开启（12-09），生成请求改走 `businessaicode`。用法和细节见防丢清单 1.2 及 `docs/功能更新/功能合并/20261208/`。
 
 ## 服务器（47.84.191.22）
 
@@ -73,5 +73,5 @@ curl -X POST http://127.0.0.1:8045/api/accounts/{id}/warmup -H "Authorization: B
 
 - [x] 开发企业接口（BAIC）出站路由（12-08 完成，见防丢清单 1.2）
 - [ ] 摘取官方 beta 的防封号提交（待办追踪第二节 🔴）
-- [ ] gravitex 渠道 735 接入企业模型（carbon / argon / neon）
+- [x] gravitex 渠道 735 接入企业模型（12-09 共 8 个，用量对账通过）
 - MySQL 支持：主人 12-07 决定暂不做。SQLite 只存日志、统计、令牌、IP 名单，账号在 JSON 文件里

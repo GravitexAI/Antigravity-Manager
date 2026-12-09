@@ -38,7 +38,10 @@
 | 同上 | 同函数，端点循环前 `candidate_endpoints` | 企业账号的端点列表换成企业地址 |
 | `src-tauri/src/modules/quota.rs` | `fetch_quota_with_cache` 开头 | 企业账号走 `business::fetch_quota` 并提前返回 |
 | `src-tauri/src/proxy/server.rs` | 管理路由，`project-id` 路由之后 | `/accounts/:accountId/business-route` |
+| 同上 | `admin_update_account_project_id`、`admin_auto_fetch_account_project_id` 末尾 | 调 `sync_business_route`（12-09，填项目 ID 自动识别企业套餐） |
+| `src-tauri/src/commands/mod.rs` | `update_account_project_id`、`auto_fetch_account_project_id` 末尾 | 同上，桌面版入口 |
 
+- **自动识别（12-09）**：账号保存项目 ID 时，依次用 ultra / plus / standard 套餐调 fetchConfig，能拿到模型就自动开启企业接口并刷新配额；都失败就按普通号处理。Google 临时故障（5xx、网络错误）会重试，原本就是该项目的企业路由识别失败时保留不动
 - **数据**：`~/.antigravity_tools/business_routes.json`（账号 ID → 项目、套餐）。不在官方账号结构里，token 刷新不会丢
 - **合并注意**：官方如果重构 `call_v1_internal_with_headers_inner` 或 `fetch_quota_with_cache`，要把上面的调用点挪到新位置；如果官方自己支持了 businessaicode，评估后改用官方实现，删掉我们的模块
 
@@ -88,4 +91,6 @@ grep -c "pub mod business" src-tauri/src/proxy/upstream/mod.rs                  
 grep -c "business::route_for_request\|business_route" src-tauri/src/proxy/upstream/client.rs   # 预期：≥ 3
 grep -c "business::route_for_account" src-tauri/src/modules/quota.rs               # 预期：1
 grep -c "business-route" src-tauri/src/proxy/server.rs                             # 预期：1
-cd src-tauri && cargo test --lib proxy::upstream::business                         # 预期：5 passed
+grep -c "sync_business_route" src-tauri/src/proxy/server.rs                        # 预期：3
+grep -c "sync_business_route" src-tauri/src/commands/mod.rs                        # 预期：3
+cd src-tauri && cargo test --lib proxy::upstream::business                         # 预期：6 passed

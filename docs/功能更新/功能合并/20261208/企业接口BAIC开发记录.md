@@ -46,6 +46,10 @@
 
 ### 使用方法
 
+**12-09 起不用手动开**：在账号详情的"GCP Project ID"里填上企业项目 ID 保存即可，系统自动识别套餐（ultra / plus / standard）并开启企业接口。项目 ID 在官方 Antigravity 客户端账号页能看到。清空项目 ID 或填的不是企业项目，就按普通号处理。
+
+下面的手动接口仍然保留，用于指定套餐或排查：
+
 ```bash
 # 开启（会先用账号 token 调 fetchConfig 校验，返回可用模型）
 curl -X POST http://127.0.0.1:8045/api/accounts/<账号ID>/business-route \
@@ -66,7 +70,8 @@ curl http://127.0.0.1:8045/api/accounts/<账号ID>/business-route -H "Authorizat
 
 ### 已知限制
 
-- 套餐值需要手动配置。官方的自动发现接口 `FetchLicenseLocations` 的 HTTP 路径还没试出来
+- 项目 ID 需要人填：`fetchLicenseLocations`（`GET v1beta/projects/{p}/locations/{l}:fetchLicenseLocations`）本身要求先给项目；Cloud Resource Manager 列项目被拦（OAuth 客户端项目未启用该 API）。套餐已能自动识别（12-09）
+- 套餐不匹配时 fetchConfig 的返回：standard 403 "selected license is not valid"，ultra 400 invalid argument，项目不存在 403 permission denied
 - `googleSearch` 工具会被去掉（企业接口不认），需要联网搜索的请求在企业账号上不会搜索
 - `countTokens` 和后台摘要（`call_v1_internal_auxiliary`）仍走 `cloudcode-pa`
 - 企业接口不返回剩余配额，模型一律按 100% 显示

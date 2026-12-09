@@ -4188,8 +4188,22 @@ async fn admin_update_account_project_id(
         })?;
     state
         .token_manager
-        .update_account_project_id(&account_id, payload.project_id);
+        .update_account_project_id(&account_id, payload.project_id.clone());
+    // [GravitexAI] 填了项目 ID 就自动识别 Gemini Enterprise 套餐，开/关企业接口
+    sync_business_route(&state, &account_id, payload.project_id.as_deref()).await;
     Ok(StatusCode::OK)
+}
+
+/// [GravitexAI] 项目 ID 变化后同步企业接口路由；识别失败只记日志，不影响项目 ID 保存
+async fn sync_business_route(state: &AppState, account_id: &str, project_id: Option<&str>) {
+    match crate::proxy::upstream::business::sync_route_for_project(account_id, project_id).await {
+        Ok(_) => {
+            if let Err(e) = state.token_manager.reload_account(account_id).await {
+                tracing::warn!("[Business] Failed to reload account {}: {}", account_id, e);
+            }
+        }
+        Err(e) => tracing::warn!("[Business] Route sync failed for {}: {}", account_id, e),
+    }
 }
 
 async fn admin_auto_fetch_account_project_id(
@@ -4207,6 +4221,7 @@ async fn admin_auto_fetch_account_project_id(
     state
         .token_manager
         .update_account_project_id(&account_id, Some(pid.clone()));
+    sync_business_route(&state, &account_id, Some(&pid)).await;
     Ok(Json(serde_json::json!(pid)))
 }
 
