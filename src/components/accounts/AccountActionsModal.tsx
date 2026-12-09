@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { SHOW_CLIENT_SWITCH } from '../../config/alpha';
 import { createPortal } from 'react-dom';
 import {
     X,
@@ -207,7 +208,7 @@ export default function AccountActionsModal({
                         {/* Body Content */}
                         <div className="p-6 space-y-6 max-h-[75vh] overflow-y-auto">
                             {/* Section 1: Client Quick Switching */}
-                            <div>
+                            {SHOW_CLIENT_SWITCH && (<div>
                                 <h4 className="text-xs font-semibold uppercase tracking-wider text-gray-400 dark:text-gray-500 mb-3">
                                     {t('accounts.actions_modal.clients_section')}
                                 </h4>
@@ -304,7 +305,7 @@ export default function AccountActionsModal({
                                         </div>
                                     </button>
                                 </div>
-                            </div>
+                            </div>)}
 
                             {/* Section 2: Maintenance & Tools */}
                             <div>

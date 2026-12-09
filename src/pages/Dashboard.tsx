@@ -1,4 +1,5 @@
 import { motion } from 'framer-motion';
+import { SHOW_CLIENT_SWITCH } from '../config/alpha';
 import {
     Activity,
     AlertTriangle,
@@ -937,8 +938,8 @@ function Dashboard() {
                         </div>
                     </div>
 
-                {/* 双栏布局 */}
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                {/* 双栏布局（[GravitexAI] 当前账号 / 最佳账号推荐都是客户端切换用的，alpha 不显示） */}
+                {SHOW_CLIENT_SWITCH && (<div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                     <CurrentAccount
                         account={currentAccount}
                         accounts={accounts}
@@ -955,7 +956,7 @@ function Dashboard() {
                         onSelectClient={handleSelectClient}
                         onSwitch={handleSwitch}
                     />
-                </div>
+                </div>)}
 
                 {/* 快速链接已精简并入顶部/卡片 */}
             </motion.div>

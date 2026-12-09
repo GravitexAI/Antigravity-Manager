@@ -63,6 +63,8 @@
 | `AccountDetailsDialog.tsx` 两处 `const label =` | 不用 `t(config.i18nKey)`，用 `config.label` | 官方多个模型共用 `proxy.model.flash_preview`，翻译后重名被去重，26 个模型只剩 5 个 |
 | `src/components/dashboard/CurrentAccount.tsx` | 加 `enterprise` 徽标分支 | 官方漏了，企业号首页显示 FREE |
 | `Navbar.tsx`、`Settings.tsx`、`App.tsx` | 注释掉 `/apikey-fun`（中转站）入口和路由 | alpha 不显示 APIKEY.FUN |
+| `src/config/alpha.ts`（新增）+ `AccountSwitchMenu.tsx`、`AccountActionsModal.tsx`、`pages/Dashboard.tsx` | `SHOW_CLIENT_SWITCH = false`：切换按钮不渲染、账号操作总览去掉"客户端快速切换"、仪表盘去掉当前账号/最佳账号两张卡 | 客户端切换只对本机桌面客户端有用，服务端没意义（12-09） |
+| `src/pages/UserToken.tsx` | 续期菜单加"永不过期" | 官方只有 1 天/1 周/1 月，点错续期后改不回永久；后端 `renew_token` 本来支持 `never`（12-09） |
 
 ### 1.2.2 Gemini 原生响应对齐官方字段（12-09，改官方文件）
 
@@ -131,6 +133,8 @@ grep -c "tier === 'enterprise'" src/components/dashboard/CurrentAccount.tsx     
 grep -c "^ *{ path: '/apikey-fun'" src/components/navbar/Navbar.tsx src/pages/Settings.tsx  # 预期：都是 0
 grep -c "top_level_fields" src-tauri/src/proxy/mappers/gemini/collector.rs           # 预期：≥ 3
 grep -c "candidate_fields" src-tauri/src/proxy/mappers/gemini/collector.rs           # 预期：≥ 3
+grep -c "SHOW_CLIENT_SWITCH" src/components/accounts/AccountSwitchMenu.tsx src/components/accounts/AccountActionsModal.tsx src/pages/Dashboard.tsx  # 预期：各 ≥ 1
+grep -c "handleRenew(token.id, 'never')" src/pages/UserToken.tsx  # 预期：1
 grep -c "with_hide_thoughts" src-tauri/src/proxy/handlers/gemini.rs src-tauri/src/proxy/mappers/gemini/streaming.rs  # 预期：各 1
 cd src-tauri && cargo test --lib proxy::mappers::gemini::collector                # 预期：含 test_collect_keeps_top_level_fields_and_trailing_signature 全过
 cd src-tauri && cargo test --lib proxy::upstream::business                         # 预期：6 passed

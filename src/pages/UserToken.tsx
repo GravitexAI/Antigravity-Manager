@@ -560,6 +560,8 @@ const UserToken: React.FC = () => {
                                                     <li><a className="text-xs py-2" onClick={() => handleRenew(token.id, 'day')}>{t('user_token.expires_day', { defaultValue: '1 Day' })}</a></li>
                                                     <li><a className="text-xs py-2" onClick={() => handleRenew(token.id, 'week')}>{t('user_token.expires_week', { defaultValue: '1 Week' })}</a></li>
                                                     <li><a className="text-xs py-2" onClick={() => handleRenew(token.id, 'month')}>{t('user_token.expires_month', { defaultValue: '1 Month' })}</a></li>
+                                                    {/* [GravitexAI] 续期也能改回永不过期，后端 renew_token 本来就支持 never */}
+                                                    <li><a className="text-xs py-2" onClick={() => handleRenew(token.id, 'never')}>{t('user_token.expires_never', { defaultValue: 'Never' })}</a></li>
                                                 </ul>
                                             </div>
                                             <button

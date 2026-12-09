@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { SHOW_CLIENT_SWITCH } from '../../config/alpha';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { ArrowRightLeft, Blocks, Repeat2, Terminal } from 'lucide-react';
@@ -260,6 +261,8 @@ export default function AccountSwitchMenu({
             })}
         </div>
     ) : null;
+
+    if (!SHOW_CLIENT_SWITCH) return null;
 
     return (
         <div ref={containerRef} className={cn("relative inline-block w-full", className)}>
