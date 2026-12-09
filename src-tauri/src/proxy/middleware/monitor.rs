@@ -706,6 +706,74 @@ fn extract_output_tokens(usage: &Value) -> Option<u32> {
     Some(c.output_tokens)
 }
 
+/// [GravitexAI] 响应元信息（模型版本、响应 ID、结束原因等）。
+/// 简要版报文只留了思考/正文/工具/用量，这些官方字段会丢，单独收进 `response_meta`，流式按块合并、后到的覆盖。
+const RESPONSE_META_TOP_KEYS: &[&str] = &[
+    // Gemini
+    "modelVersion", "responseId", "createTime", "promptFeedback", "modelStatus",
+    // OpenAI Chat / Responses、Claude
+    "id", "model", "created", "system_fingerprint", "service_tier", "status",
+    "stop_reason", "stop_sequence",
+];
+const RESPONSE_META_CANDIDATE_KEYS: &[&str] = &[
+    "finishReason", "finishMessage", "safetyRatings", "citationMetadata", "groundingMetadata",
+    "urlContextMetadata", "avgLogprobs", "logprobsResult",
+];
+
+fn collect_response_meta(json: &Value, meta: &mut serde_json::Map<String, Value>) {
+    let Some(obj) = json.as_object() else {
+        return;
+    };
+    let mut put = |k: &str, v: &Value| {
+        if !v.is_null() {
+            meta.insert(k.to_string(), v.clone());
+        }
+    };
+    for key in RESPONSE_META_TOP_KEYS {
+        if let Some(v) = obj.get(*key) {
+            if !v.is_object() || *key == "promptFeedback" || *key == "modelStatus" {
+                put(key, v);
+            }
+        }
+    }
+    if let Some(v) = obj.get("usageMetadata").and_then(|u| u.get("trafficType")) {
+        put("trafficType", v);
+    }
+    if let Some(cand) = obj.get("candidates").and_then(|c| c.get(0)) {
+        for key in RESPONSE_META_CANDIDATE_KEYS {
+            if let Some(v) = cand.get(*key) {
+                put(key, v);
+            }
+        }
+    }
+    if let Some(v) = obj.get("choices").and_then(|c| c.get(0)).and_then(|c| c.get("finish_reason")) {
+        put("finish_reason", v);
+    }
+    // Claude 流式 message_delta：{"delta":{"stop_reason":...}}
+    if let Some(delta) = obj.get("delta").filter(|_| obj.get("choices").is_none()) {
+        for key in ["stop_reason", "stop_sequence"] {
+            if let Some(v) = delta.get(key) {
+                put(key, v);
+            }
+        }
+    }
+    // v1internal 信封 / Responses 事件的 response / Claude message_start 的 message
+    for nested in ["response", "message"] {
+        if let Some(inner) = obj.get(nested).filter(|v| v.is_object()) {
+            collect_response_meta(inner, meta);
+        }
+    }
+}
+
+fn attach_response_meta(consolidated: &mut Value, meta: serde_json::Map<String, Value>) {
+    if meta.is_empty() {
+        return;
+    }
+    if let Some(obj) = consolidated.as_object_mut() {
+        obj.insert("response_meta".to_string(), Value::Object(meta));
+    }
+}
+
 fn build_canonical_consolidated_response(
     thinking_content: String,
     mut thinking_signature: String,
@@ -1500,6 +1568,7 @@ pub async fn monitor_middleware(
                 let mut tool_calls: Vec<Value> = Vec::new();
                 let mut cached_tokens: Option<u32> = None;
                 let mut reasoning_tokens: Option<u32> = None;
+                let mut response_meta = serde_json::Map::new();
 
                 for line in full_response.lines() {
                     if !line.starts_with("data: ") {
@@ -1511,6 +1580,7 @@ pub async fn monitor_middleware(
                     }
 
                     if let Ok(json) = serde_json::from_str::<Value>(json_str) {
+                        collect_response_meta(&json, &mut response_meta);
                         // OpenAI format: choices[0].delta.content / reasoning_content / tool_calls
                         if let Some(choices) = json.get("choices").and_then(|c| c.as_array()) {
                             for choice in choices {
@@ -1993,7 +2063,7 @@ pub async fn monitor_middleware(
                 }
 
                 // 🌟 构建统一的满血简要版响应报文 (包含网关权威签名回填与确定性 Tool ID)
-                let consolidated = build_canonical_consolidated_response(
+                let mut consolidated = build_canonical_consolidated_response(
                     thinking_content,
                     thinking_signature,
                     response_content,
@@ -2008,6 +2078,7 @@ pub async fn monitor_middleware(
                     },
                 );
 
+                attach_response_meta(&mut consolidated, response_meta);
                 if consolidated
                     .as_object()
                     .map(|m| m.is_empty())
@@ -2156,12 +2227,15 @@ pub async fn monitor_middleware(
                             .or_else(|| Some(s.to_string()));
                     } else if let Ok(json) = serde_json::from_str::<Value>(&s) {
                         // 🌟 非流式响应入库统一转换为满血简要版 (包含网关权威签名回填与防雪崩确定性 Tool ID)
-                        if let Some(canonical) = consolidate_non_streaming_response(
+                        if let Some(mut canonical) = consolidate_non_streaming_response(
                             &json,
                             &log,
                             &headers_map,
                             upstream_attempts.clone(),
                         ) {
+                            let mut response_meta = serde_json::Map::new();
+                            collect_response_meta(&json, &mut response_meta);
+                            attach_response_meta(&mut canonical, response_meta);
                             log.response_body = serde_json::to_string_pretty(&canonical)
                                 .ok()
                                 .or_else(|| Some(s.to_string()));
@@ -2364,6 +2438,32 @@ mod tests {
         assert_eq!(super::extract_input_tokens(&usage), Some(10000));
         assert_eq!(super::extract_cached_tokens(&usage), Some(8800));
         assert_eq!(super::extract_output_tokens(&usage), Some(150));
+    }
+
+    // [GravitexAI] 简要版报文要带上模型版本、响应 ID、结束原因
+    #[test]
+    fn collect_response_meta_covers_gemini_openai_claude() {
+        let mut meta = serde_json::Map::new();
+        super::collect_response_meta(
+            &serde_json::json!({"response": {"candidates": [{"content": {}, "finishReason": "STOP", "safetyRatings": []}],
+                "modelVersion": "gemini-4-carbon", "responseId": "r1"}}),
+            &mut meta,
+        );
+        assert_eq!(meta["modelVersion"], "gemini-4-carbon");
+        assert_eq!(meta["responseId"], "r1");
+        assert_eq!(meta["finishReason"], "STOP");
+
+        let mut meta = serde_json::Map::new();
+        super::collect_response_meta(&serde_json::json!({"id": "chatcmpl-1", "model": "m", "choices": [{"delta": {}, "finish_reason": null}]}), &mut meta);
+        super::collect_response_meta(&serde_json::json!({"id": "chatcmpl-1", "choices": [{"delta": {}, "finish_reason": "stop"}]}), &mut meta);
+        assert_eq!(meta["finish_reason"], "stop");
+        assert_eq!(meta["model"], "m");
+
+        let mut meta = serde_json::Map::new();
+        super::collect_response_meta(&serde_json::json!({"type": "message_start", "message": {"id": "msg_1", "model": "claude"}}), &mut meta);
+        super::collect_response_meta(&serde_json::json!({"type": "message_delta", "delta": {"stop_reason": "end_turn"}}), &mut meta);
+        assert_eq!(meta["id"], "msg_1");
+        assert_eq!(meta["stop_reason"], "end_turn");
     }
 
     #[test]

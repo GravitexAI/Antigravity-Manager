@@ -65,6 +65,7 @@
 | `Navbar.tsx`、`Settings.tsx`、`App.tsx` | 注释掉 `/apikey-fun`（中转站）入口和路由 | alpha 不显示 APIKEY.FUN |
 | `src/config/alpha.ts`（新增）+ `AccountSwitchMenu.tsx`、`AccountActionsModal.tsx`、`pages/Dashboard.tsx` | `SHOW_CLIENT_SWITCH = false`：切换按钮不渲染、账号操作总览去掉"客户端快速切换"、仪表盘去掉当前账号/最佳账号两张卡 | 客户端切换只对本机桌面客户端有用，服务端没意义（12-09） |
 | `src/pages/UserToken.tsx` | 续期菜单加"永不过期" | 官方只有 1 天/1 周/1 月，点错续期后改不回永久；后端 `renew_token` 本来支持 `never`（12-09） |
+| `src-tauri/src/proxy/middleware/monitor.rs` `collect_response_meta` / `attach_response_meta`；`payload_audit.rs` 简要模式保留 + `CORE_FIELD_ORDER` 置顶；`src/components/proxy/concisePayload.ts`、`StructuredPayloadView.tsx` | 流量日志响应存的是官方"简要版报文"（只有思考/正文/工具/用量），新增 `response_meta`：Gemini 的 modelVersion、responseId、finishReason 等，OpenAI 的 id、model、finish_reason，Claude 的 id、model、stop_reason；简要存储模式也保留并排在最前 | 日志详情看不到响应模型（12-09） |
 
 ### 1.2.2 Gemini 原生响应对齐官方字段（12-09，改官方文件）
 
@@ -133,6 +134,8 @@ grep -c "tier === 'enterprise'" src/components/dashboard/CurrentAccount.tsx     
 grep -c "^ *{ path: '/apikey-fun'" src/components/navbar/Navbar.tsx src/pages/Settings.tsx  # 预期：都是 0
 grep -c "top_level_fields" src-tauri/src/proxy/mappers/gemini/collector.rs           # 预期：≥ 3
 grep -c "candidate_fields" src-tauri/src/proxy/mappers/gemini/collector.rs           # 预期：≥ 3
+grep -c "collect_response_meta" src-tauri/src/proxy/middleware/monitor.rs  # 预期：≥ 4
+grep -c "response_meta" src-tauri/src/proxy/payload_audit.rs src/components/proxy/concisePayload.ts  # 预期：各 ≥ 1
 grep -c "SHOW_CLIENT_SWITCH" src/components/accounts/AccountSwitchMenu.tsx src/components/accounts/AccountActionsModal.tsx src/pages/Dashboard.tsx  # 预期：各 ≥ 1
 grep -c "handleRenew(token.id, 'never')" src/pages/UserToken.tsx  # 预期：1
 grep -c "with_hide_thoughts" src-tauri/src/proxy/handlers/gemini.rs src-tauri/src/proxy/mappers/gemini/streaming.rs  # 预期：各 1

@@ -25,6 +25,7 @@ const ID_KEYS = [
 
 /** 这些键只在「自己所在的那一层」提前，绝不会从子对象里抽出来。 */
 const SECTION_KEYS = [
+    'response_meta', // [GravitexAI] 响应元信息放最前，签名很长时也能一眼看到
     'model',
     'generationConfig',
     'generation_config',

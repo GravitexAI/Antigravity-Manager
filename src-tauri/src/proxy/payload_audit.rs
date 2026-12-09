@@ -517,7 +517,9 @@ fn simplify_tools(tools: &Value) -> Value {
 /// 精简报文字段的**展示顺序**：按用户 / 开发者关注度从高到低排列。
 /// 未列入的字段按其原有相对顺序追加在后面（依赖 `serde_json` 的 `preserve_order`）。
 /// 目标：模型 → 思考块 → 上下文 → 用量/缓存 → 工具调用 → 其余，四协议行为一致。
-const CORE_FIELD_ORDER: [&str; 22] = [
+const CORE_FIELD_ORDER: [&str; 23] = [
+    // [GravitexAI] 响应元信息（模型版本、响应 ID、结束原因）放最前
+    "response_meta",
     // 1. 模型标识
     "model",
     // 2. 思考块：开关 / 强度 / 内容 / 签名
@@ -764,6 +766,13 @@ pub fn simplify_payload_json(value: &Value) -> Value {
     // 9.5 耗时诊断指标 (_timing)
     if let Some(timing) = inner.get("_timing").or_else(|| value.get("_timing")) {
         concise.insert("_timing".into(), timing.clone());
+    }
+
+    // [GravitexAI] 响应元信息（模型版本、响应 ID、结束原因等），简要模式也保留
+    for key in ["response_meta", "modelVersion", "responseId"] {
+        if let Some(v) = inner.get(key).or_else(|| value.get(key)) {
+            concise.insert(key.to_string(), v.clone());
+        }
     }
 
     // 10. Choices & Candidates

@@ -66,6 +66,8 @@ export interface StructuredPayloadData {
         cachedTokens?: number | null;
         totalTokens?: number;
     };
+    // [GravitexAI] 响应元信息：模型版本、响应 ID、结束原因等（后端简要版报文的 response_meta）
+    responseMeta?: Record<string, unknown>;
 }
 
 /**
@@ -381,10 +383,15 @@ export function parsePayloadToStructured(rawJsonText: string, isResponse: boolea
         };
     }
 
+    if (isResponse && obj.response_meta && typeof obj.response_meta === 'object') {
+        data.responseMeta = obj.response_meta;
+    }
+
     // 判断是否具备结构化要素
     if (
         data.systemPrompt ||
         data.messages.length > 0 ||
+        data.responseMeta ||
         data.tools.length > 0 ||
         data.config.model
     ) {
@@ -490,6 +497,27 @@ export const StructuredPayloadView: React.FC<StructuredPayloadViewProps> = ({
 
             {/* 结构化滚动区域 */}
             <div className="flex-1 min-h-0 overflow-y-auto p-3.5 space-y-3">
+                {/* [GravitexAI] 响应元信息卡片 */}
+                {parsed.responseMeta && Object.keys(parsed.responseMeta).length > 0 && (
+                    <div className="rounded-xl border border-gray-200/90 dark:border-base-300 bg-white dark:bg-base-200 shadow-2xs overflow-hidden text-xs">
+                        <div className="px-3 py-2 bg-gray-50/80 dark:bg-base-300/40 border-b border-gray-200 dark:border-base-300 font-bold text-gray-800 dark:text-gray-200">
+                            {t('monitor.details.response_meta', '响应信息')}
+                        </div>
+                        <div className="p-3 grid grid-cols-[max-content_1fr] gap-x-4 gap-y-1.5">
+                            {Object.entries(parsed.responseMeta).map(([key, value]) => (
+                                <React.Fragment key={key}>
+                                    <span className="font-mono text-gray-500 dark:text-gray-400">{key}</span>
+                                    <span className="font-mono text-gray-800 dark:text-gray-200 break-all whitespace-pre-wrap">
+                                        {typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean'
+                                            ? String(value)
+                                            : JSON.stringify(value)}
+                                    </span>
+                                </React.Fragment>
+                            ))}
+                        </div>
+                    </div>
+                )}
+
                 {/* 1. 模型与环境配置卡片 (Config) */}
                 {(parsed.config.model || parsed.config.thinkingBudget || parsed.config.sessionId) && (
                     <div className="rounded-xl border border-gray-200/90 dark:border-base-300 bg-white dark:bg-base-200 shadow-2xs overflow-hidden text-xs">
