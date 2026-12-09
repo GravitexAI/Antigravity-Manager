@@ -64,6 +64,13 @@
 | `src/components/dashboard/CurrentAccount.tsx` | 加 `enterprise` 徽标分支 | 官方漏了，企业号首页显示 FREE |
 | `Navbar.tsx`、`Settings.tsx`、`App.tsx` | 注释掉 `/apikey-fun`（中转站）入口和路由 | alpha 不显示 APIKEY.FUN |
 
+### 1.2.2 非流式响应保留 modelVersion / responseId / 签名（12-09，改官方文件）
+
+- **背景**：Manager 的非流式请求实际是向上游发流式、再由 `collect_stream_to_json_with_anchor_and_count` 拼成一个 JSON。官方只收 `candidates` 和 `usageMetadata`，`modelVersion`、`responseId` 全丢；Gemini 把 `thoughtSignature` 放在最后一个空文本块上，官方合并普通文本时没把签名带过去，签名也丢。流式不受影响。官方 main / beta 都没修
+- **改动**：`src-tauri/src/proxy/mappers/gemini/collector.rs` 三处 `[GravitexAI]`：收集顶层字段（除 candidates / usageMetadata 外原样保留，后到的覆盖）、合并普通文本时带上签名、拼装结果时写回顶层字段；新增测试 `test_collect_keeps_top_level_fields_and_trailing_signature`
+- **说明**：`usageMetadata.trafficType` 是 Vertex 才有的字段，企业接口（businessaicode）上游本身就不返回，不是我们丢的
+- **合并注意**：官方如果重写 collector，要确认这两个问题是否已修，没修就把三处挪过去
+
 ### 1.3 仓库内文档（不进官方，合并一般不冲突）
 
 | 文件 | 内容 |
@@ -118,4 +125,6 @@ grep -c "accountProjectId\|callableModelGroups" src/components/accounts/AccountD
 grep -c "project_id: acc.token.project_id\|project_id: account.token.project_id" src-tauri/src/proxy/server.rs  # 预期：3
 grep -c "tier === 'enterprise'" src/components/dashboard/CurrentAccount.tsx        # 预期：1
 grep -c "^ *{ path: '/apikey-fun'" src/components/navbar/Navbar.tsx src/pages/Settings.tsx  # 预期：都是 0
+grep -c "top_level_fields" src-tauri/src/proxy/mappers/gemini/collector.rs           # 预期：≥ 3
+cd src-tauri && cargo test --lib proxy::mappers::gemini::collector                # 预期：含 test_collect_keeps_top_level_fields_and_trailing_signature 全过
 cd src-tauri && cargo test --lib proxy::upstream::business                         # 预期：6 passed

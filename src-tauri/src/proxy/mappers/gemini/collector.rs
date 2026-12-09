@@ -55,6 +55,8 @@ where
 
     let mut content_parts: Vec<Value> = Vec::new(); // To accumulate parts
     let mut usage_metadata: Option<Value> = None;
+    // [GravitexAI] 顶层的 modelVersion、responseId 等字段原样保留（官方只收 candidates 和 usageMetadata，会丢掉）
+    let mut top_level_fields = serde_json::Map::new();
     let mut finish_reason: Option<String> = None;
     let mut stream_error: Option<Value> = None;
     let mut line_buffer = bytes::BytesMut::new();
@@ -100,6 +102,14 @@ where
                         };
                         stream_error = Some(err_val);
                         break;
+                    }
+
+                    if let Some(obj) = actual_data.as_object() {
+                        for (k, v) in obj {
+                            if k != "candidates" && k != "usageMetadata" {
+                                top_level_fields.insert(k.clone(), v.clone());
+                            }
+                        }
                     }
 
                     // 1. Capture Usage
@@ -160,12 +170,17 @@ where
                                                 && last.get("text").is_some()
                                             {
                                                 // Merge regular text in-place (O(N) instead of O(N^2) format!)
-                                                if let Some(Value::String(existing_text)) = last
-                                                    .as_object_mut()
-                                                    .and_then(|obj| obj.get_mut("text"))
-                                                {
-                                                    existing_text.push_str(text);
-                                                    continue;
+                                                if let Some(obj) = last.as_object_mut() {
+                                                    if let Some(Value::String(existing_text)) =
+                                                        obj.get_mut("text")
+                                                    {
+                                                        existing_text.push_str(text);
+                                                        // [GravitexAI] Gemini 把签名放在最后一个空文本块上，合并时要带过去，否则非流式响应丢签名
+                                                        if let Some(sig) = part.get("thoughtSignature") {
+                                                            obj.insert("thoughtSignature".to_string(), sig.clone());
+                                                        }
+                                                        continue;
+                                                    }
                                                 }
                                             } else if is_part_thought
                                                 && is_last_thought
@@ -270,6 +285,11 @@ where
     if let Some(usage) = usage_metadata {
         collected_response["usageMetadata"] = usage;
     }
+    if let Some(obj) = collected_response.as_object_mut() {
+        for (k, v) in top_level_fields {
+            obj.insert(k, v);
+        }
+    }
 
     Ok(collected_response)
 }
@@ -337,6 +357,24 @@ mod tests {
             "sig_12345678901234567890123456789012"
         );
         assert_eq!(parts[1]["text"], "Final answer!");
+    }
+
+    // [GravitexAI] 非流式要保留 modelVersion / responseId，以及挂在最后空文本块上的签名
+    #[tokio::test]
+    async fn test_collect_keeps_top_level_fields_and_trailing_signature() {
+        let chunks = vec![
+            "data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"17 * 23\"}],\"role\":\"model\"}}],\"modelVersion\":\"gemini-4-carbon\",\"responseId\":\"abc\"}\n\n",
+            "data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\" = 391\"}],\"role\":\"model\"}}],\"modelVersion\":\"gemini-4-carbon\",\"responseId\":\"abc\"}\n\n",
+            "data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"\",\"thoughtSignature\":\"SIG123\"}],\"role\":\"model\"},\"finishReason\":\"STOP\"}],\"usageMetadata\":{\"totalTokenCount\":10},\"modelVersion\":\"gemini-4-carbon\",\"responseId\":\"abc\"}\n\n",
+        ];
+        let byte_stream = stream::iter(chunks.into_iter().map(|c| Ok::<Bytes, io::Error>(Bytes::from(c))));
+        let resp = collect_stream_to_json(byte_stream, "sess-top-level").await.unwrap();
+        assert_eq!(resp["modelVersion"], "gemini-4-carbon");
+        assert_eq!(resp["responseId"], "abc");
+        let parts = resp["candidates"][0]["content"]["parts"].as_array().unwrap();
+        assert_eq!(parts.len(), 1);
+        assert_eq!(parts[0]["text"], "17 * 23 = 391");
+        assert_eq!(parts[0]["thoughtSignature"], "SIG123");
     }
 
     #[tokio::test]
