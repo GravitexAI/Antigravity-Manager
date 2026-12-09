@@ -52,6 +52,18 @@
 - **数据**：`~/.antigravity_tools/business_routes.json`（账号 ID → 项目、套餐）。不在官方账号结构里，token 刷新不会丢
 - **合并注意**：官方如果重构 `call_v1_internal_with_headers_inner` 或 `fetch_quota_with_cache`，要把上面的调用点挪到新位置；如果官方自己支持了 businessaicode，评估后改用官方实现，删掉我们的模块
 
+### 1.2.1 界面修正（12-09，纯前端 + 一个响应字段）
+
+| 文件 | 改动 | 原因 |
+|---|---|---|
+| `src-tauri/src/proxy/server.rs` | `AccountResponse` 加 `project_id` 字段，三处构造都带上 | 网页版 `/api/accounts` 不下发 token，账号详情拿不到项目 ID，自动获取/保存后框被清空 |
+| `src/types/account.ts`、`AccountDetailsDialog.tsx` 的 `accountProjectId()`、`useAccountStore.ts` | 读 `token.project_id ?? project_id` | 同上 |
+| `AccountDetailsDialog.tsx` | 下拉的 `useEffect` 必须在 `if (!account) return null` 之前 | 放在后面 hook 数量变化，打开详情页面崩溃跳回首页 |
+| `AccountDetailsDialog.tsx` | 新增"可调用模型"汇总（按基础名分组，档位合并，被网关屏蔽的划线） | 主人要看号能调哪些模型 |
+| `AccountDetailsDialog.tsx` 两处 `const label =` | 不用 `t(config.i18nKey)`，用 `config.label` | 官方多个模型共用 `proxy.model.flash_preview`，翻译后重名被去重，26 个模型只剩 5 个 |
+| `src/components/dashboard/CurrentAccount.tsx` | 加 `enterprise` 徽标分支 | 官方漏了，企业号首页显示 FREE |
+| `Navbar.tsx`、`Settings.tsx`、`App.tsx` | 注释掉 `/apikey-fun`（中转站）入口和路由 | alpha 不显示 APIKEY.FUN |
+
 ### 1.3 仓库内文档（不进官方，合并一般不冲突）
 
 | 文件 | 内容 |
@@ -102,4 +114,8 @@ grep -c "business::apply_project\|business::auto_detect_project" src-tauri/src/p
 grep -c "business::apply_project\|business::auto_detect_project" src-tauri/src/commands/mod.rs  # 预期：2
 grep -c "business-projects" src-tauri/src/proxy/server.rs                          # 预期：1
 grep -c "business-project-options" src/components/accounts/AccountDetailsDialog.tsx # 预期：2
+grep -c "accountProjectId\|callableModelGroups" src/components/accounts/AccountDetailsDialog.tsx # 预期：≥ 4
+grep -c "project_id: acc.token.project_id\|project_id: account.token.project_id" src-tauri/src/proxy/server.rs  # 预期：3
+grep -c "tier === 'enterprise'" src/components/dashboard/CurrentAccount.tsx        # 预期：1
+grep -c "^ *{ path: '/apikey-fun'" src/components/navbar/Navbar.tsx src/pages/Settings.tsx  # 预期：都是 0
 cd src-tauri && cargo test --lib proxy::upstream::business                         # 预期：6 passed

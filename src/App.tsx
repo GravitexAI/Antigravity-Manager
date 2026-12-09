@@ -11,7 +11,6 @@ import Security from './pages/Security';
 import ThemeManager from './components/common/ThemeManager';
 import ZoomManager from './components/common/ZoomManager';
 import UserToken from './pages/UserToken';
-import { ApiKeyFun } from './pages/ApiKeyFun';
 import { UpdateNotification } from './components/UpdateNotification';
 import SuggestionDeleteThinkingModal from './components/common/SuggestionDeleteThinkingModal';
 import DebugConsole from './components/debug/DebugConsole';
@@ -70,10 +69,7 @@ const router = createBrowserRouter([
         path: 'user-token',
         element: <UserToken />,
       },
-      {
-        path: 'apikey-fun',
-        element: <ApiKeyFun />,
-      },
+      // [GravitexAI] alpha 不显示 APIKEY.FUN 中转站
       {
         path: 'security',
         element: <Security />,

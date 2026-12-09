@@ -75,6 +75,24 @@ export default function AccountDetailsDialog({
         return models.filter(m => isSupportedDisplayModel(m.name || ''));
     }, [account?.quota?.models]);
 
+    // [GravitexAI] 可调用模型汇总：按基础名分组，档位后缀（low/medium/high/xhigh）合并成一行
+    const callableModelGroups = useMemo(() => {
+        const groups = new Map<string, { level: string; name: string; usable: boolean }[]>();
+        for (const m of account?.quota?.models || []) {
+            const name = (m.name || '').trim();
+            if (!name || name.includes('-disabled') || name.endsWith('_disabled')) continue;
+            const match = name.match(/^(.*)-(low|medium|high|xhigh)$/);
+            const base = match ? match[1] : name;
+            const list = groups.get(base) || [];
+            list.push({ level: match ? match[2] : '', name, usable: isSupportedDisplayModel(name) });
+            groups.set(base, list);
+        }
+        const order = ['low', 'medium', 'high', 'xhigh', ''];
+        return [...groups.entries()]
+            .map(([base, items]) => ({ base, items: items.sort((a, b) => order.indexOf(a.level) - order.indexOf(b.level)) }))
+            .sort((a, b) => a.base.localeCompare(b.base));
+    }, [account?.quota?.models]);
+
     const savedSpecificEntries = useMemo(
         () => getSpecificModelPriorityEntries(account?.model_priorities),
         [account?.model_priorities]
@@ -128,7 +146,7 @@ export default function AccountDetailsDialog({
             const rawKey = normalizeModelPriorityKey(model.name || '');
             if (!rawKey) continue;
             const config = MODEL_CONFIG[rawKey];
-            const label = model.display_name || (config?.i18nKey ? t(config.i18nKey) : (config?.label || model.name));
+            const label = model.display_name || config?.label || model.name; // [GravitexAI] 多个模型共用同一 i18nKey，用翻译名会重名被去重吞掉
             exact.set(rawKey, label);
             const seriesKey = getCanonicalModelSeriesId(rawKey);
             const existing = series.get(seriesKey);
@@ -1089,6 +1107,44 @@ export default function AccountDetailsDialog({
                         </div>
                     )}
 
+                    {/* [GravitexAI] 可调用模型：Google 给这个号开放的模型，以最近一次刷新为准 */}
+                    {callableModelGroups.length > 0 && (
+                        <div className="mb-6 rounded-xl border border-gray-100 dark:border-base-200 p-4">
+                            <div className="flex items-center gap-2 mb-1">
+                                <span className="text-sm font-bold text-gray-800 dark:text-gray-100">
+                                    {t('accounts.details.callable_models', '可调用模型')}
+                                </span>
+                                <span className="px-1.5 py-0.5 rounded bg-gray-100 dark:bg-base-200 text-[10px] font-mono text-gray-600 dark:text-gray-300">
+                                    {callableModelGroups.reduce((n, g) => n + g.items.filter(i => i.usable).length, 0)}
+                                </span>
+                                <span className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${getAccountTier(account) === 'enterprise' ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300' : 'bg-gray-100 text-gray-500 dark:bg-base-200 dark:text-gray-400'}`}>
+                                    {getAccountTier(account) === 'enterprise'
+                                        ? t('accounts.details.callable_source_enterprise', '企业接口')
+                                        : t('accounts.details.callable_source_default', '普通接口')}
+                                </span>
+                            </div>
+                            <p className="text-[11px] text-gray-400 dark:text-gray-500 mb-3">
+                                {t('accounts.details.callable_models_hint', '这是 Google 给这个号开放的模型，以最近一次刷新为准。low / medium / high 是思考档位；划线的被网关屏蔽，调不了。')}
+                            </p>
+                            <div className="space-y-1.5">
+                                {callableModelGroups.map(group => (
+                                    <div key={group.base} className="flex flex-wrap items-center gap-1.5">
+                                        <code className={`text-[11px] font-mono min-w-[180px] ${group.items.some(i => i.usable) ? 'text-gray-800 dark:text-gray-200' : 'text-gray-400 line-through'}`}>{group.base}</code>
+                                        {group.items.filter(i => i.level).map(item => (
+                                            <span
+                                                key={item.name}
+                                                title={item.usable ? item.name : t('accounts.details.callable_blocked', '网关不支持此模型')}
+                                                className={`px-1.5 py-0.5 rounded text-[10px] font-mono border ${item.usable ? 'bg-blue-50 text-blue-700 border-blue-100 dark:bg-blue-950/40 dark:text-blue-300 dark:border-blue-900/50' : 'bg-gray-50 text-gray-400 border-gray-200 line-through dark:bg-base-200 dark:text-gray-500 dark:border-base-300'}`}
+                                            >
+                                                {item.level}
+                                            </span>
+                                        ))}
+                                    </div>
+                                ))}
+                            </div>
+                        </div>
+                    )}
+
                     <div>
                         <div className="flex gap-6 border-b border-gray-100 dark:border-base-200 mb-4">
                             <button
@@ -1115,7 +1171,7 @@ export default function AccountDetailsDialog({
                                     return sortModels(
                                         displayModels.map(model => {
                                             const config = MODEL_CONFIG[model.name.toLowerCase()];
-                                            const label = model.display_name || (config?.i18nKey ? t(config.i18nKey) : (config?.label || model.name));
+                                            const label = model.display_name || config?.label || model.name; // [GravitexAI] 多个模型共用同一 i18nKey，用翻译名会重名被去重吞掉
                                             return {
                                                 id: model.name.toLowerCase(),
                                                 label: label,

@@ -235,6 +235,14 @@ function CurrentAccount({
                                         PRO
                                     </span>
                                 );
+                            } else if (tier === 'enterprise') {
+                                // [GravitexAI] 官方漏了企业档，企业号会显示成 FREE
+                                return (
+                                    <span className="flex items-center gap-1 px-2 py-0.5 rounded-md bg-gradient-to-r from-emerald-600 to-teal-600 text-white text-[10px] font-bold shadow-sm shrink-0">
+                                        <Diamond className="w-2.5 h-2.5 fill-current" />
+                                        ENTERPRISE
+                                    </span>
+                                );
                             } else if (tier === 'plus') {
                                 return (
                                     <span className="flex items-center gap-1 px-2 py-0.5 rounded-md bg-gradient-to-r from-teal-500 to-cyan-600 text-white text-[10px] font-bold shadow-sm shrink-0">
