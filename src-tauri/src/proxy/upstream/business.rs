@@ -752,10 +752,61 @@ fn clear_cloudcode_quota_groups(account_id: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// 企业接口额度池用完时回 400 "Quota pool exhausted ... Resets in 92h16m35s."。
+/// 改写成 Google 标准的 429 RESOURCE_EXHAUSTED + QUOTA_EXHAUSTED（带 quotaResetDelay），
+/// 网关就会按配额耗尽锁号到重置、换号，全池不可用时回 429，上层（gravitex）会换渠道，
+/// 而不是当成请求参数错误把 400 直接甩给客户。不是这种错误返回 None。
+pub fn rewrite_quota_pool_exhausted(status: u16, body: &str) -> Option<String> {
+    if status != 400 || !body.contains("Quota pool exhausted") {
+        return None;
+    }
+    let message = serde_json::from_str::<Value>(body)
+        .ok()
+        .and_then(|v| v.pointer("/error/message").and_then(|m| m.as_str()).map(str::to_string))
+        .unwrap_or_else(|| body.trim().to_string());
+    let mut metadata = Map::new();
+    if let Some((_, reset)) = message.split_once("Resets in ") {
+        let reset = reset.trim().trim_end_matches('.');
+        if !reset.is_empty() {
+            metadata.insert("quotaResetDelay".to_string(), Value::String(reset.to_string()));
+        }
+    }
+    Some(
+        serde_json::json!({
+            "error": {
+                "code": 429,
+                "message": message,
+                "status": "RESOURCE_EXHAUSTED",
+                "details": [{
+                    "@type": "type.googleapis.com/google.rpc.ErrorInfo",
+                    "reason": "QUOTA_EXHAUSTED",
+                    "domain": "businessaicode.googleapis.com",
+                    "metadata": metadata,
+                }],
+            }
+        })
+        .to_string(),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn quota_pool_exhausted_becomes_429_with_reset_delay() {
+        let body = r#"{"error":{"code":400,"message":"Quota pool exhausted. Contact your administrator to enable overages. Resets in 92h16m35s.","status":"INVALID_ARGUMENT"}}"#;
+        let rewritten: Value = serde_json::from_str(&rewrite_quota_pool_exhausted(400, body).unwrap()).unwrap();
+        assert_eq!(rewritten["error"]["code"], 429);
+        assert_eq!(rewritten["error"]["status"], "RESOURCE_EXHAUSTED");
+        assert_eq!(rewritten["error"]["details"][0]["reason"], "QUOTA_EXHAUSTED");
+        assert_eq!(rewritten["error"]["details"][0]["metadata"]["quotaResetDelay"], "92h16m35s");
+        assert!(rewritten["error"]["message"].as_str().unwrap().contains("Quota pool exhausted"));
+        // 其他 400 原样不动
+        assert!(rewrite_quota_pool_exhausted(400, r#"{"error":{"message":"Request contains an invalid argument."}}"#).is_none());
+        assert!(rewrite_quota_pool_exhausted(429, body).is_none());
+    }
 
     #[test]
     fn transient_errors_are_retried_but_license_errors_are_not() {

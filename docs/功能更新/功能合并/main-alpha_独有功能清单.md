@@ -35,6 +35,7 @@
 |---|---|---|
 | `src-tauri/src/proxy/upstream/mod.rs` | 模块列表 | `pub mod business;` |
 | `src-tauri/src/proxy/upstream/client.rs` | `call_v1_internal_with_headers_inner`，`finalize_request_body` 之后 | 取 `business_route`，改写 `query_string` 和请求体 |
+| 同上 | 同函数，非成功响应最终返回前（"不可重试的错误或已是最后一个端点"） | 企业账号的 400 `Quota pool exhausted ... Resets in X` 经 `business::rewrite_quota_pool_exhausted` 改写成 429 `RESOURCE_EXHAUSTED`/`QUOTA_EXHAUSTED`（带 `quotaResetDelay`），走官方配额耗尽锁号、换号，全池不可用回 429 让 gravitex 换渠道（12-10，额度池用完时 746 把 400 直接甩给客户） |
 | 同上 | 同函数，端点循环前 `candidate_endpoints` | 企业账号的端点列表换成企业地址 |
 | `src-tauri/src/modules/quota.rs` | `fetch_quota_with_cache` 开头 | 企业账号走 `business::fetch_quota` 并提前返回 |
 | `src-tauri/src/proxy/server.rs` | 管理路由，`project-id` 路由之后 | `/accounts/:accountId/business-route` |
@@ -150,6 +151,7 @@ grep -c "pub mod business" src-tauri/src/proxy/upstream/mod.rs                  
 grep -c "business::route_for_request\|business_route" src-tauri/src/proxy/upstream/client.rs   # 预期：≥ 3
 grep -c "business::route_for_account" src-tauri/src/modules/quota.rs               # 预期：1
 grep -c "business-route" src-tauri/src/proxy/server.rs                             # 预期：1
+grep -c "rewrite_quota_pool_exhausted" src-tauri/src/proxy/upstream/client.rs          # 预期：1
 grep -c "business::apply_project\|business::auto_detect_project" src-tauri/src/proxy/server.rs    # 预期：2
 grep -c "business::apply_project\|business::auto_detect_project" src-tauri/src/commands/mod.rs  # 预期：2
 grep -c "business-projects" src-tauri/src/proxy/server.rs                          # 预期：1
@@ -169,4 +171,4 @@ grep -c "SHOW_CLIENT_SWITCH" src/components/accounts/AccountSwitchMenu.tsx src/c
 grep -c "handleRenew(token.id, 'never')" src/pages/UserToken.tsx  # 预期：1
 grep -c "with_hide_thoughts" src-tauri/src/proxy/handlers/gemini.rs src-tauri/src/proxy/mappers/gemini/streaming.rs  # 预期：各 1
 cd src-tauri && cargo test --lib proxy::mappers::gemini::collector                # 预期：含 test_collect_keeps_top_level_fields_and_trailing_signature 全过
-cd src-tauri && cargo test --lib proxy::upstream::business                         # 预期：6 passed
+cd src-tauri && cargo test --lib proxy::upstream::business                         # 预期：9 passed

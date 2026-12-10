@@ -2185,6 +2185,28 @@ impl UpstreamClient {
                             continue;
                         }
 
+                        // [GravitexAI] 企业接口额度池用完的 400 改写成 429，走配额耗尽锁号/换号（见 business.rs）
+                        let (resp, status) = if business_route.is_some()
+                            && status == StatusCode::BAD_REQUEST
+                        {
+                            let body = resp.text().await.unwrap_or_default();
+                            let (status, body) = match super::business::rewrite_quota_pool_exhausted(
+                                status.as_u16(),
+                                &body,
+                            ) {
+                                Some(rewritten) => (StatusCode::TOO_MANY_REQUESTS, rewritten),
+                                None => (status, body),
+                            };
+                            let rebuilt = axum::http::Response::builder()
+                                .status(status)
+                                .header(header::CONTENT_TYPE, "application/json")
+                                .body(body)
+                                .expect("static response parts are valid");
+                            (Response::from(rebuilt), status)
+                        } else {
+                            (resp, status)
+                        };
+
                         // 不可重试的错误或已是最后一个端点，直接返回
                         if is_sandbox_endpoint(base_url)
                             && (status == StatusCode::BAD_REQUEST || status.is_server_error())
