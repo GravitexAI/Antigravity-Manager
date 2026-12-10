@@ -56,6 +56,7 @@ import { useConfigStore } from '../../stores/useConfigStore';
 import { useAccountStore } from '../../stores/useAccountStore';
 import { usePedalModeStore } from '../../stores/usePedalModeStore';
 import { GroupQuotaCard } from './GroupQuotaCard';
+import { EnterprisePoolUsageBar } from './EnterprisePoolUsage';
 import { getGroupQuotaSummaries, formatFlagshipBadgeLabel } from '../../utils/quotaDisplay';
 import { getValidationBlockedStatusLabel } from './accountValidationStatus';
 import { showToast } from '../common/ToastContainer';
@@ -764,6 +765,7 @@ function AccountRowContent({
                         })()}
                     </div>
                 )}
+                <EnterprisePoolUsageBar accountId={account.id} enabled={tier === 'enterprise'} />
             </td>
 
             {/* 最后使用时间列 */}

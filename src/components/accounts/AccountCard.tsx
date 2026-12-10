@@ -9,6 +9,7 @@ import { useConfigStore } from '../../stores/useConfigStore';
 import { useAccountStore } from '../../stores/useAccountStore';
 import { usePedalModeStore } from '../../stores/usePedalModeStore';
 import { GroupQuotaCard } from './GroupQuotaCard';
+import { EnterprisePoolUsageBar } from './EnterprisePoolUsage';
 import { getValidationBlockedStatusLabel } from './accountValidationStatus';
 import { showToast } from '../common/ToastContainer';
 import { exportAccounts, releaseAccountQoSJail } from '../../services/accountService';
@@ -498,6 +499,7 @@ function AccountCard({ account, selected, onSelect, isCurrent: propIsCurrent, ac
                         })()}
                     </div>
                 )}
+                <EnterprisePoolUsageBar accountId={account.id} enabled={tier === 'enterprise'} />
             </div>
 
             {/* Footer: 4 Action Buttons in 2x2 Grid */}

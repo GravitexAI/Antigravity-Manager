@@ -1066,6 +1066,10 @@ impl AxumServer {
                     .post(crate::proxy::upstream::business::admin_set_business_route),
             )
             .route(
+                "/accounts/:accountId/enterprise-usage",
+                get(crate::proxy::upstream::business::admin_get_pooled_usage),
+            )
+            .route(
                 "/accounts/:accountId/auto-fetch-project-id",
                 post(admin_auto_fetch_account_project_id),
             )

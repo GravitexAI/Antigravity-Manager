@@ -335,6 +335,20 @@ export async function listBusinessProjects(): Promise<string[]> {
     return await invoke('list_business_projects');
 }
 
+export interface EnterprisePoolUsage {
+    used_usd: number;
+    limit_usd: number;
+    remaining_usd: number;
+    remaining_percent: number;
+    window_start: number;
+    window_end: number;
+}
+
+// [GravitexAI] 企业项目共用的 Antigravity 周用量，来自监控接口
+export async function getEnterprisePoolUsage(accountId: string): Promise<EnterprisePoolUsage> {
+    return await invoke('get_enterprise_pool_usage', { accountId });
+}
+
 // 解除 403 模型冻结
 export async function removeAccountForbiddenModel(accountId: string, model?: string): Promise<boolean> {
     return await invoke('remove_account_forbidden_model', { accountId, model: model || null });

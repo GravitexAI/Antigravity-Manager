@@ -97,6 +97,13 @@
 - **合并注意**：官方若改了思考缓存的租户算法（`tenant_component`），`zdr::tenant_hash` 要跟着改，否则思考内容会照常落盘
 - **验证（12-09）**：临时建两个 Token，一个开 ZDR：其日志无请求/转出报文、响应只有元数据，暗号文本搜不到，思考缓存 0 条；另一个照常记录、思考缓存 2 条；对它开 ZDR 后历史 2 条正文、2 条思考缓存被清空；不存在的 Token 返回 token not found。测试 Token 已删
 
+### 1.2.4 企业项目周用量（12-10）
+
+- **效果**：账号列表和卡片的原有配额条下面，多一行「企业周用量」。读的是控制台「编码工具 / Antigravity」那条项目共用周额度（美元、剩余比例、重置时间），不替换原来的 100% 条
+- **接口**：`GET /api/accounts/:id/enterprise-usage`。用账号自己的登录，请求头带 `X-Goog-User-Project` 指向企业项目。监控指标 `agentic_wtu_tier_enterprise_plus_pp_weekly_regional`（standard 套餐换 standard）。单位除以 500000 得到美元
+- **文件**：`src-tauri/src/proxy/upstream/business.rs` 的 `fetch_pooled_usage`；`server.rs` 注册路由；前端 `EnterprisePoolUsage.tsx`
+- **验证（12-10）**：账号 cxx15113062111@gmail.com 读到已用 83.45 / 上限 187.50 美元，剩余 55.5%，重置 2026-12-14 17:05。列表和卡片都显示在原配额条下面
+
 ### 1.3 仓库内文档（不进官方，合并一般不冲突）
 
 | 文件 | 内容 |

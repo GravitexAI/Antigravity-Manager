@@ -550,6 +550,193 @@ async fn disable_route(account_id: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// 监控指标里的配额单位换算成美元。2026-12-10 实测：上限 93_750_000 对应控制台 187.50 美元。
+const QUOTA_UNITS_PER_USD: f64 = 500_000.0;
+
+/// 企业项目共用的 Antigravity 周用量。不是个人 5 小时配额。
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct PooledUsage {
+    pub used_usd: f64,
+    pub limit_usd: f64,
+    pub remaining_usd: f64,
+    pub remaining_percent: f64,
+    pub window_start: i64,
+    pub window_end: i64,
+}
+
+fn pooled_metric_infix(tier: &str) -> &'static str {
+    if tier.contains("standard") {
+        "enterprise_standard"
+    } else {
+        "enterprise_plus"
+    }
+}
+
+fn pooled_metric_type(tier: &str, kind: &str) -> String {
+    format!(
+        "discoveryengine.googleapis.com/quota/ratev2/agentic_wtu_tier_{}_pp_weekly_regional/{}",
+        pooled_metric_infix(tier),
+        kind
+    )
+}
+
+fn round_cents(units: f64) -> f64 {
+    (units / QUOTA_UNITS_PER_USD * 100.0).round() / 100.0
+}
+
+fn point_units(series: &Value) -> Option<i64> {
+    let value = series.pointer("/points/0/value")?;
+    if let Some(raw) = value.get("int64Value") {
+        if let Some(text) = raw.as_str() {
+            return text.parse().ok();
+        }
+        if let Some(n) = raw.as_i64() {
+            return Some(n);
+        }
+        if let Some(n) = raw.as_u64() {
+            return i64::try_from(n).ok();
+        }
+    }
+    value
+        .get("doubleValue")
+        .and_then(|v| v.as_f64())
+        .map(|n| n as i64)
+}
+
+/// 同一指标会拆成多条序列。控制台那条周额度是数值最大的一条，不能取第一条。
+fn dominant_series(body: &Value) -> Option<&Value> {
+    body.get("timeSeries")?
+        .as_array()?
+        .iter()
+        .filter(|series| point_units(series).is_some())
+        .max_by_key(|series| point_units(series).unwrap_or(0))
+}
+
+fn gauge_units(body: &Value) -> Option<i64> {
+    point_units(dominant_series(body)?)
+}
+
+fn window_start_of(body: &Value) -> i64 {
+    dominant_series(body)
+        .and_then(|series| series.pointer("/metric/labels/window_start_time"))
+        .and_then(|v| v.as_str())
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(0)
+}
+
+/// 把监控接口的用量、上限两条序列合成美元和剩余比例。
+pub fn pooled_usage_from_series(usage: &Value, limit: &Value) -> Option<PooledUsage> {
+    let used_units = gauge_units(usage)?;
+    let limit_units = gauge_units(limit)?;
+    if limit_units <= 0 {
+        return None;
+    }
+    let used_usd = round_cents(used_units as f64);
+    let limit_usd = round_cents(limit_units as f64);
+    let remaining_usd = round_cents((limit_units - used_units).max(0) as f64);
+    let remaining_percent =
+        ((limit_units - used_units).max(0) as f64 / limit_units as f64 * 1000.0).round() / 10.0;
+    let window_start = window_start_of(usage);
+    let window_end = if window_start > 0 {
+        window_start + 7 * 24 * 3600
+    } else {
+        0
+    };
+    Some(PooledUsage {
+        used_usd,
+        limit_usd,
+        remaining_usd,
+        remaining_percent,
+        window_start,
+        window_end,
+    })
+}
+
+fn rfc3339(secs: i64) -> String {
+    chrono::DateTime::from_timestamp(secs, 0)
+        .map(|t| t.format("%Y-%m-%dT%H:%M:%SZ").to_string())
+        .unwrap_or_else(|| "1970-01-01T00:00:00Z".to_string())
+}
+
+fn query_escape(value: &str) -> String {
+    url::form_urlencoded::byte_serialize(value.as_bytes()).collect()
+}
+
+async fn query_time_series(
+    access_token: &str,
+    project: &str,
+    metric_type: &str,
+    lookback_secs: i64,
+) -> Result<Value, String> {
+    let now = chrono::Utc::now().timestamp();
+    let filter = format!("metric.type=\"{}\"", metric_type);
+    let url = format!(
+        "https://monitoring.googleapis.com/v3/projects/{}/timeSeries?filter={}&interval.startTime={}&interval.endTime={}&view=FULL",
+        project,
+        query_escape(&filter),
+        query_escape(&rfc3339(now - lookback_secs)),
+        query_escape(&rfc3339(now + 60)),
+    );
+    let res = http_client(None)
+        .await
+        .get(&url)
+        .timeout(std::time::Duration::from_secs(20))
+        .header(
+            rquest::header::AUTHORIZATION,
+            format!("Bearer {}", access_token),
+        )
+        .header("X-Goog-User-Project", project)
+        .send()
+        .await
+        .map_err(|e| format!("monitoring request failed: {}", e))?;
+    let status = res.status();
+    let text = res.text().await.unwrap_or_default();
+    if !status.is_success() {
+        return Err(format!(
+            "monitoring returned {}: {}",
+            status.as_u16(),
+            text.chars().take(240).collect::<String>()
+        ));
+    }
+    serde_json::from_str(&text).map_err(|e| format!("monitoring returned invalid JSON: {}", e))
+}
+
+/// 读取企业项目的 Antigravity 周用量。调用方必须是该项目的管理员。
+pub async fn fetch_pooled_usage(account_id: &str) -> Result<PooledUsage, String> {
+    let route = route_for_account(account_id).ok_or_else(|| "账号没有企业项目".to_string())?;
+    let token = fresh_access_token(account_id).await?;
+    // 用量大约每分钟一个点，半小时能把各条序列收进同一页。
+    // 上限写得稀，最近一个点可能早于半小时，所以单独放宽到 6 小时。
+    let usage = query_time_series(
+        &token,
+        &route.project,
+        &pooled_metric_type(&route.tier, "net_usage"),
+        30 * 60,
+    )
+    .await?;
+    let limit = query_time_series(
+        &token,
+        &route.project,
+        &pooled_metric_type(&route.tier, "limit"),
+        6 * 3600,
+    )
+    .await?;
+    pooled_usage_from_series(&usage, &limit).ok_or_else(|| "企业周用量还没有数据".to_string())
+}
+
+/// `GET /api/accounts/:accountId/enterprise-usage`
+pub async fn admin_get_pooled_usage(
+    Path(account_id): Path<String>,
+) -> Result<Json<PooledUsage>, (StatusCode, Json<Value>)> {
+    match fetch_pooled_usage(&account_id).await {
+        Ok(usage) => Ok(Json(usage)),
+        Err(e) => Err((
+            StatusCode::BAD_GATEWAY,
+            Json(serde_json::json!({ "error": e })),
+        )),
+    }
+}
+
 /// 清掉账号在 cloudcode-pa 时期留下的配额分组。
 ///
 /// `Account::update_quota` 在新配额不带分组时会保留旧分组，而企业接口不返回分组，
@@ -640,6 +827,48 @@ mod tests {
     fn only_generation_methods_use_business_route() {
         assert!(route_for_request("countTokens", Some("any")).is_none());
         assert!(route_for_request("generateContent", None).is_none());
+    }
+
+    #[test]
+    fn pooled_usage_matches_console_dollars() {
+        let usage = json!({
+            "timeSeries": [{
+                "metric": {"labels": {"window_start_time": "1796634307", "window_size": "7d"}},
+                "points": [{"value": {"int64Value": "41722816"}}]
+            }]
+        });
+        let limit = json!({
+            "timeSeries": [{
+                "points": [{"value": {"int64Value": "93750000"}}]
+            }]
+        });
+        let parsed = pooled_usage_from_series(&usage, &limit).unwrap();
+        assert_eq!(parsed.used_usd, 83.45);
+        assert_eq!(parsed.limit_usd, 187.5);
+        assert_eq!(parsed.remaining_usd, 104.05);
+        assert_eq!(parsed.remaining_percent, 55.5);
+        assert_eq!(parsed.window_start, 1796634307);
+        assert_eq!(parsed.window_end, 1796634307 + 7 * 24 * 3600);
+
+        let usage_with_crumbs = json!({
+            "timeSeries": [
+                {
+                    "metric": {"labels": {"window_start_time": "1796634308"}},
+                    "points": [{"value": {"int64Value": "50"}}]
+                },
+                usage["timeSeries"][0].clone()
+            ]
+        });
+        let picked = pooled_usage_from_series(&usage_with_crumbs, &limit).unwrap();
+        assert_eq!(picked.used_usd, 83.45);
+        assert_eq!(picked.window_start, 1796634307);
+    }
+
+    #[test]
+    fn pooled_metric_follows_tier() {
+        assert!(pooled_metric_type("gcp-ge-plus-tier", "net_usage").contains("enterprise_plus"));
+        assert!(pooled_metric_type("gcp-ge-standard-tier", "limit").contains("enterprise_standard"));
+        assert!(pooled_usage_from_series(&json!({}), &json!({})).is_none());
     }
 
     #[test]
