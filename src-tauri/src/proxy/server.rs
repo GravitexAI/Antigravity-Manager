@@ -790,7 +790,11 @@ impl AxumServer {
             ))
             // 阶段时间线中间件置于最外层：确保鉴权/IP 拦截也会留下“请求到过网关”的痕迹，
             // 且客户端中途断开时由 Drop 守卫落一条 canceled 到 error.log。
-            .layer(axum::middleware::from_fn(stage_trace_middleware));
+            .layer(axum::middleware::from_fn(stage_trace_middleware))
+            // [GravitexAI] 最外层精简对外报错：里层 monitor 的流量日志仍记完整诊断
+            .layer(axum::middleware::from_fn(
+                crate::proxy::middleware::concise_error::concise_error_middleware,
+            ));
 
         // 2. 构建管理 API (强制鉴权)
         let admin_routes = Router::new()

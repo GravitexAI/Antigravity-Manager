@@ -1,6 +1,7 @@
 // Middleware 模块 - Axum 中间件
 
 pub mod auth;
+pub mod concise_error; // [GravitexAI] 对外报错精简
 pub mod cors;
 pub mod ip_filter;
 pub mod logging;

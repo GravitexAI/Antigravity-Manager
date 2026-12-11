@@ -105,6 +105,13 @@
 - **文件**：`src-tauri/src/proxy/upstream/business.rs` 的 `fetch_pooled_usage`；`server.rs` 注册路由；前端 `EnterprisePoolUsage.tsx`
 - **验证（12-10）**：账号 cxx15113062111@gmail.com 读到已用 83.45 / 上限 187.50 美元，剩余 55.5%，重置 2026-12-14 17:05。列表和卡片都显示在原配额条下面
 
+### 1.2.4 对外报错精简（12-11）
+
+- **背景**：官方报错在协议标准字段外附带 `gateway_error` / `upstream_error` / `is_server_error` 和中文诊断（如"【网关调度受限】网关本地账号池..."），经 gravitex 原样到最终用户
+- **做法**：新增 `src-tauri/src/proxy/middleware/concise_error.rs`，挂在 AI 路由最外层（`server.rs` 里 `stage_trace_middleware` 之后，`middleware/mod.rs` 注册）。只改写带上述附件的 JSON 报错：保留各协议标准形状（Gemini `code/message/status`、OpenAI `message/type/param/code`、Claude `type:error`）；429、5xx、网关账号池状态给简短英文句子（OpenAI 429 的 code 统一 `rate_limit_exceeded`）；普通 4xx 保留标准 message（上游原文或 Claude 的 prompt is too long 归一化），是中文诊断时退回上游原文
+- **不改官方**：`handlers/common.rs` 的 `build_dual_track_error` 和它的测试不动；monitor 在里层，Manager 流量日志仍记完整诊断
+- **未覆盖**：流式 200 里的 SSE error 事件
+
 ### 1.3 仓库内文档（不进官方，合并一般不冲突）
 
 | 文件 | 内容 |
@@ -151,6 +158,7 @@ grep -c "pub mod business" src-tauri/src/proxy/upstream/mod.rs                  
 grep -c "business::route_for_request\|business_route" src-tauri/src/proxy/upstream/client.rs   # 预期：≥ 3
 grep -c "business::route_for_account" src-tauri/src/modules/quota.rs               # 预期：1
 grep -c "business-route" src-tauri/src/proxy/server.rs                             # 预期：1
+grep -c "concise_error_middleware" src-tauri/src/proxy/server.rs                     # 预期：1
 grep -c "rewrite_quota_pool_exhausted" src-tauri/src/proxy/upstream/client.rs          # 预期：1
 grep -c "business::apply_project\|business::auto_detect_project" src-tauri/src/proxy/server.rs    # 预期：2
 grep -c "business::apply_project\|business::auto_detect_project" src-tauri/src/commands/mod.rs  # 预期：2
