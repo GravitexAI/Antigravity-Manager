@@ -100,9 +100,11 @@
 
 ### 1.2.4 企业项目周用量（12-10）
 
-- **效果**：账号列表和卡片的原有配额条下面，多一行「企业周用量」。读的是控制台「编码工具 / Antigravity」那条项目共用周额度（美元、剩余比例、重置时间），不替换原来的 100% 条
-- **接口**：`GET /api/accounts/:id/enterprise-usage`。用账号自己的登录，请求头带 `X-Goog-User-Project` 指向企业项目。监控指标 `agentic_wtu_tier_enterprise_plus_pp_weekly_regional`（standard 套餐换 standard）。单位除以 500000 得到美元
-- **文件**：`src-tauri/src/proxy/upstream/business.rs` 的 `fetch_pooled_usage`；`server.rs` 注册路由；前端 `EnterprisePoolUsage.tsx`
+- **效果**：账号列表和卡片的原有配额条下面，多一行「企业周用量」。读的是控制台「编码工具 / Antigravity」那条项目共用周额度（美元、剩余比例、重置时间），不替换原来的 100% 条。桌面版和网页版都显示这一行
+- **接口**：网页版 `GET /api/accounts/:id/enterprise-usage`。桌面版同一数据走命令 `get_enterprise_pool_usage`（`commands/mod.rs`，并在 `lib.rs` 的 `generate_handler` 里注册）。用账号自己的登录，请求头带 `X-Goog-User-Project` 指向企业项目。监控指标 `agentic_wtu_tier_enterprise_plus_pp_weekly_regional`（standard 套餐换 standard）。单位除以 500000 得到美元
+- **代理**：监控请求走该账号绑定的代理（`http_client(Some(account_id))`）。不传账号时会从代理池另挑一个
+- **缓存**：同一企业项目、同一套餐 60 秒内共用一次结果；同时进来的请求合并成一次。失败不缓存
+- **文件**：`src-tauri/src/proxy/upstream/business.rs` 的 `fetch_pooled_usage`；`server.rs` 注册路由；`commands/mod.rs` 与 `lib.rs` 的桌面命令；前端 `EnterprisePoolUsage.tsx`
 - **验证（12-10）**：账号 cxx15113062111@gmail.com 读到已用 83.45 / 上限 187.50 美元，剩余 55.5%，重置 2026-12-14 17:05。列表和卡片都显示在原配额条下面
 
 ### 1.2.4 对外报错精简（12-11）
@@ -179,4 +181,7 @@ grep -c "SHOW_CLIENT_SWITCH" src/components/accounts/AccountSwitchMenu.tsx src/c
 grep -c "handleRenew(token.id, 'never')" src/pages/UserToken.tsx  # 预期：1
 grep -c "with_hide_thoughts" src-tauri/src/proxy/handlers/gemini.rs src-tauri/src/proxy/mappers/gemini/streaming.rs  # 预期：各 1
 cd src-tauri && cargo test --lib proxy::mappers::gemini::collector                # 预期：含 test_collect_keeps_top_level_fields_and_trailing_signature 全过
-cd src-tauri && cargo test --lib proxy::upstream::business                         # 预期：9 passed
+grep -c "fn get_enterprise_pool_usage" src-tauri/src/commands/mod.rs                 # 预期：1
+grep -c "commands::get_enterprise_pool_usage" src-tauri/src/lib.rs                   # 预期：1
+grep -c "http_client(Some(account_id))" src-tauri/src/proxy/upstream/business.rs    # 预期：1
+cd src-tauri && cargo test --lib proxy::upstream::business                         # 预期：12 passed

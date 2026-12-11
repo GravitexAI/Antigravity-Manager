@@ -1731,6 +1731,15 @@ pub async fn auto_fetch_account_project_id(
     Ok(pid)
 }
 
+/// [GravitexAI] 桌面版读取企业项目周用量。
+/// 与 `GET /api/accounts/:accountId/enterprise-usage` 走同一套 `fetch_pooled_usage`。
+#[tauri::command]
+pub async fn get_enterprise_pool_usage(
+    account_id: String,
+) -> Result<crate::proxy::upstream::business::PooledUsage, String> {
+    crate::proxy::upstream::business::fetch_pooled_usage(&account_id).await
+}
+
 pub(crate) fn normalize_and_validate_account_label(
     raw_label: &str,
 ) -> Result<Option<String>, String> {

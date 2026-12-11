@@ -16,7 +16,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::{LazyLock, RwLock};
+use std::sync::{Arc, LazyLock, Mutex, RwLock};
+use std::time::{Duration, Instant};
+use tokio::sync::watch;
 
 const BUSINESS_BASE_URL: &str = "https://businessaicode.googleapis.com/v1beta";
 const ROUTES_FILE: &str = "business_routes.json";
@@ -667,6 +669,7 @@ async fn query_time_series(
     project: &str,
     metric_type: &str,
     lookback_secs: i64,
+    account_id: &str,
 ) -> Result<Value, String> {
     let now = chrono::Utc::now().timestamp();
     let filter = format!("metric.type=\"{}\"", metric_type);
@@ -677,7 +680,8 @@ async fn query_time_series(
         query_escape(&rfc3339(now - lookback_secs)),
         query_escape(&rfc3339(now + 60)),
     );
-    let res = http_client(None)
+    // 必须带账号 ID：None 会从代理池另挑一个，绑了专属代理的号会走错出口。
+    let res = http_client(Some(account_id))
         .await
         .get(&url)
         .timeout(std::time::Duration::from_secs(20))
@@ -701,9 +705,125 @@ async fn query_time_series(
     serde_json::from_str(&text).map_err(|e| format!("monitoring returned invalid JSON: {}", e))
 }
 
-/// 读取企业项目的 Antigravity 周用量。调用方必须是该项目的管理员。
-pub async fn fetch_pooled_usage(account_id: &str) -> Result<PooledUsage, String> {
-    let route = route_for_account(account_id).ok_or_else(|| "账号没有企业项目".to_string())?;
+/// 用量大约每分钟一个点，缓存短于这个间隔没有意义，长了界面又会停在旧数字上。
+const POOLED_USAGE_CACHE_TTL: Duration = Duration::from_secs(60);
+
+fn usage_cache_key(project: &str, tier: &str) -> String {
+    format!("{project}\n{tier}")
+}
+
+struct CachedPooledUsage {
+    fetched_at: Instant,
+    usage: PooledUsage,
+}
+
+#[derive(Default)]
+struct PooledUsageCache {
+    ready: HashMap<String, CachedPooledUsage>,
+    inflight: HashMap<String, watch::Receiver<Option<Result<PooledUsage, String>>>>,
+}
+
+impl PooledUsageCache {
+    fn lookup(&self, key: &str, now: Instant, ttl: Duration) -> Option<PooledUsage> {
+        let entry = self.ready.get(key)?;
+        if now.saturating_duration_since(entry.fetched_at) < ttl {
+            Some(entry.usage.clone())
+        } else {
+            None
+        }
+    }
+}
+
+static POOLED_USAGE_CACHE: LazyLock<Arc<Mutex<PooledUsageCache>>> =
+    LazyLock::new(|| Arc::new(Mutex::new(PooledUsageCache::default())));
+
+fn lock_usage_cache(
+    cache: &Mutex<PooledUsageCache>,
+) -> std::sync::MutexGuard<'_, PooledUsageCache> {
+    cache.lock().unwrap_or_else(|err| err.into_inner())
+}
+
+enum UsageJoin {
+    Hit(PooledUsage),
+    Leader(UsageLeader),
+    Follower(watch::Receiver<Option<Result<PooledUsage, String>>>),
+}
+
+struct UsageLeader {
+    cache: Arc<Mutex<PooledUsageCache>>,
+    key: String,
+    tx: Option<watch::Sender<Option<Result<PooledUsage, String>>>>,
+}
+
+impl UsageLeader {
+    fn finish(mut self, result: Result<PooledUsage, String>, now: Instant) {
+        self.publish(result, now);
+    }
+
+    fn publish(&mut self, result: Result<PooledUsage, String>, now: Instant) {
+        let Some(tx) = self.tx.take() else {
+            return;
+        };
+        let _ = tx.send(Some(result.clone()));
+        let mut guard = lock_usage_cache(&self.cache);
+        guard.inflight.remove(&self.key);
+        if let Ok(usage) = result {
+            guard.ready.insert(
+                self.key.clone(),
+                CachedPooledUsage {
+                    fetched_at: now,
+                    usage,
+                },
+            );
+        }
+    }
+}
+
+impl Drop for UsageLeader {
+    fn drop(&mut self) {
+        if self.tx.is_some() {
+            self.publish(Err("企业周用量读取中断".to_string()), Instant::now());
+        }
+    }
+}
+
+fn begin_pooled_usage(
+    cache: &Arc<Mutex<PooledUsageCache>>,
+    key: &str,
+    now: Instant,
+    ttl: Duration,
+) -> UsageJoin {
+    let mut guard = lock_usage_cache(cache);
+    if let Some(hit) = guard.lookup(key, now, ttl) {
+        return UsageJoin::Hit(hit);
+    }
+    if let Some(rx) = guard.inflight.get(key) {
+        return UsageJoin::Follower(rx.clone());
+    }
+    let (tx, rx) = watch::channel(None);
+    guard.inflight.insert(key.to_string(), rx);
+    drop(guard);
+    UsageJoin::Leader(UsageLeader {
+        cache: Arc::clone(cache),
+        key: key.to_string(),
+        tx: Some(tx),
+    })
+}
+
+async fn wait_pooled_usage(
+    mut rx: watch::Receiver<Option<Result<PooledUsage, String>>>,
+) -> Result<PooledUsage, String> {
+    loop {
+        if let Some(result) = rx.borrow().clone() {
+            return result;
+        }
+        if rx.changed().await.is_err() {
+            return Err("企业周用量读取中断".to_string());
+        }
+    }
+}
+
+async fn load_pooled_usage(account_id: &str, route: &BusinessRoute) -> Result<PooledUsage, String> {
     let token = fresh_access_token(account_id).await?;
     // 用量大约每分钟一个点，半小时能把各条序列收进同一页。
     // 上限写得稀，最近一个点可能早于半小时，所以单独放宽到 6 小时。
@@ -712,6 +832,7 @@ pub async fn fetch_pooled_usage(account_id: &str) -> Result<PooledUsage, String>
         &route.project,
         &pooled_metric_type(&route.tier, "net_usage"),
         30 * 60,
+        account_id,
     )
     .await?;
     let limit = query_time_series(
@@ -719,9 +840,29 @@ pub async fn fetch_pooled_usage(account_id: &str) -> Result<PooledUsage, String>
         &route.project,
         &pooled_metric_type(&route.tier, "limit"),
         6 * 3600,
+        account_id,
     )
     .await?;
     pooled_usage_from_series(&usage, &limit).ok_or_else(|| "企业周用量还没有数据".to_string())
+}
+
+/// 读取企业项目的 Antigravity 周用量。调用方必须是该项目的管理员。
+///
+/// 同一项目、同一套餐的结果共用 60 秒。列表里每个企业号都会来问一次，
+/// 同时进来的请求合并成一次，失败不缓存，下次还能再试。
+pub async fn fetch_pooled_usage(account_id: &str) -> Result<PooledUsage, String> {
+    let route = route_for_account(account_id).ok_or_else(|| "账号没有企业项目".to_string())?;
+    let key = usage_cache_key(&route.project, &route.tier);
+    let now = Instant::now();
+    match begin_pooled_usage(&POOLED_USAGE_CACHE, &key, now, POOLED_USAGE_CACHE_TTL) {
+        UsageJoin::Hit(usage) => Ok(usage),
+        UsageJoin::Follower(rx) => wait_pooled_usage(rx).await,
+        UsageJoin::Leader(leader) => {
+            let result = load_pooled_usage(account_id, &route).await;
+            leader.finish(result.clone(), Instant::now());
+            result
+        }
+    }
 }
 
 /// `GET /api/accounts/:accountId/enterprise-usage`
@@ -942,5 +1083,142 @@ mod tests {
         assert_eq!(q.max_output_tokens, Some(65536));
         assert_eq!(q.supports_images, Some(true));
         assert_eq!(q.supports_thinking, Some(true));
+    }
+
+    fn sample_pooled_usage() -> PooledUsage {
+        PooledUsage {
+            used_usd: 83.45,
+            limit_usd: 187.5,
+            remaining_usd: 104.05,
+            remaining_percent: 55.5,
+            window_start: 1_796_634_307,
+            window_end: 1_796_634_307 + 7 * 24 * 3600,
+        }
+    }
+
+    #[test]
+    fn pooled_usage_cache_expires_and_splits_by_project_and_tier() {
+        let mut cache = PooledUsageCache::default();
+        let now = Instant::now();
+        let usage = sample_pooled_usage();
+        let key = usage_cache_key("project-a", "gcp-ge-plus-tier");
+        cache.ready.insert(
+            key.clone(),
+            CachedPooledUsage {
+                fetched_at: now,
+                usage: usage.clone(),
+            },
+        );
+        assert_eq!(
+            cache.lookup(&key, now, POOLED_USAGE_CACHE_TTL),
+            Some(usage.clone())
+        );
+        assert!(cache
+            .lookup(
+                &key,
+                now + POOLED_USAGE_CACHE_TTL - Duration::from_millis(1),
+                POOLED_USAGE_CACHE_TTL
+            )
+            .is_some());
+        assert!(cache
+            .lookup(&key, now + POOLED_USAGE_CACHE_TTL, POOLED_USAGE_CACHE_TTL)
+            .is_none());
+        assert!(cache
+            .lookup(
+                &usage_cache_key("project-a", "gcp-ge-standard-tier"),
+                now,
+                POOLED_USAGE_CACHE_TTL
+            )
+            .is_none());
+        assert!(cache
+            .lookup(
+                &usage_cache_key("project-b", "gcp-ge-plus-tier"),
+                now,
+                POOLED_USAGE_CACHE_TTL
+            )
+            .is_none());
+    }
+
+    #[tokio::test]
+    async fn pooled_usage_inflight_is_shared_and_errors_are_not_cached() {
+        let cache = Arc::new(Mutex::new(PooledUsageCache::default()));
+        let now = Instant::now();
+        let key = usage_cache_key("project-a", "gcp-ge-plus-tier");
+        let UsageJoin::Leader(leader) =
+            begin_pooled_usage(&cache, &key, now, POOLED_USAGE_CACHE_TTL)
+        else {
+            panic!("first caller should lead");
+        };
+        let UsageJoin::Follower(rx) = begin_pooled_usage(&cache, &key, now, POOLED_USAGE_CACHE_TTL)
+        else {
+            panic!("second caller should follow the in-flight request");
+        };
+
+        let usage = sample_pooled_usage();
+        let wait = tokio::spawn(async move { wait_pooled_usage(rx).await });
+        leader.finish(Ok(usage.clone()), now);
+        assert_eq!(wait.await.unwrap().unwrap(), usage);
+
+        match begin_pooled_usage(&cache, &key, now, POOLED_USAGE_CACHE_TTL) {
+            UsageJoin::Hit(hit) => assert_eq!(hit, usage),
+            _ => panic!("fresh result should be cached"),
+        }
+
+        let other = usage_cache_key("project-b", "gcp-ge-plus-tier");
+        assert!(matches!(
+            begin_pooled_usage(&cache, &other, now, POOLED_USAGE_CACHE_TTL),
+            UsageJoin::Leader(_)
+        ));
+
+        let key_err = usage_cache_key("project-c", "gcp-ge-standard-tier");
+        let UsageJoin::Leader(leader) =
+            begin_pooled_usage(&cache, &key_err, now, POOLED_USAGE_CACHE_TTL)
+        else {
+            panic!("error path should start a request");
+        };
+        let UsageJoin::Follower(rx) =
+            begin_pooled_usage(&cache, &key_err, now, POOLED_USAGE_CACHE_TTL)
+        else {
+            panic!("error path should share the in-flight request");
+        };
+        leader.finish(Err("monitoring returned 403".to_string()), now);
+        assert_eq!(
+            wait_pooled_usage(rx).await.unwrap_err(),
+            "monitoring returned 403"
+        );
+        assert!(matches!(
+            begin_pooled_usage(
+                &cache,
+                &key_err,
+                now + Duration::from_secs(1),
+                POOLED_USAGE_CACHE_TTL
+            ),
+            UsageJoin::Leader(_)
+        ));
+    }
+
+    #[tokio::test]
+    async fn pooled_usage_leader_cancel_wakes_follower_without_caching() {
+        let cache = Arc::new(Mutex::new(PooledUsageCache::default()));
+        let now = Instant::now();
+        let key = usage_cache_key("project-a", "gcp-ge-plus-tier");
+        let UsageJoin::Leader(leader) =
+            begin_pooled_usage(&cache, &key, now, POOLED_USAGE_CACHE_TTL)
+        else {
+            panic!("first caller should lead");
+        };
+        let UsageJoin::Follower(rx) = begin_pooled_usage(&cache, &key, now, POOLED_USAGE_CACHE_TTL)
+        else {
+            panic!("second caller should follow");
+        };
+        drop(leader);
+        assert_eq!(
+            wait_pooled_usage(rx).await.unwrap_err(),
+            "企业周用量读取中断"
+        );
+        assert!(matches!(
+            begin_pooled_usage(&cache, &key, now, POOLED_USAGE_CACHE_TTL),
+            UsageJoin::Leader(_)
+        ));
     }
 }

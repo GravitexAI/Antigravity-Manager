@@ -1073,6 +1073,7 @@ pub fn run() {
             commands::update_account_priority,
             commands::update_account_project_id,
             commands::auto_fetch_account_project_id,
+            commands::get_enterprise_pool_usage,
             // Token 统计命令
             commands::get_token_stats_minute,
             commands::get_token_stats_hourly,
