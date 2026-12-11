@@ -344,7 +344,7 @@ export interface PinnedQuotaModelsConfig {
 
 export interface ExperimentalConfig {
     enable_usage_scaling: boolean;
-    payload_storage_mode?: 'simple' | 'full';
+    payload_storage_mode?: 'minimal' | 'simple' | 'full'; // [GravitexAI] minimal 默认
     request_type_mode?: 'agent' | 'standard' | 'none';
     log_retention_days?: number;
     thinking_store_enabled?: boolean;

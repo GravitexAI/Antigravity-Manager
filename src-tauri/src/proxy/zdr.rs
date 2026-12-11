@@ -34,6 +34,8 @@ const ZDR_META_KEYS: &[&str] = &[
     "status",
     "finish_reason",
     "stop_reason",
+    // 上游原始用量（Gemini usageMetadata / OpenAI、Claude usage），只有数字
+    "raw_usage",
 ];
 
 /// token_id → 思考缓存里的租户前缀（与 thinking_store::tenant_component 一致：sha256 前 16 位）
@@ -94,17 +96,13 @@ pub fn is_zdr_session_key(session_key: &str) -> bool {
         .unwrap_or(false)
 }
 
-/// 去掉日志里的内容，只留元数据
-pub fn scrub_log(log: &mut ProxyRequestLog) {
-    log.request_body = None;
-    log.upstream_request_body = None;
-
-    let parsed = log
-        .response_body
-        .as_deref()
-        .and_then(|body| serde_json::from_str::<Value>(body).ok());
+/// 响应体只留元数据：标识字段（ZDR_META_KEYS）、用量、耗时
+fn metadata_only_response(body: Option<&str>, zdr: bool) -> Option<String> {
+    let parsed = body.and_then(|body| serde_json::from_str::<Value>(body).ok());
     let mut kept = Map::new();
-    kept.insert("_zdr".to_string(), Value::Bool(true));
+    if zdr {
+        kept.insert("_zdr".to_string(), Value::Bool(true));
+    }
     if let Some(body) = parsed {
         if let Some(meta) = body.get("response_meta").and_then(|m| m.as_object()) {
             let ids: Map<String, Value> = meta
@@ -122,7 +120,27 @@ pub fn scrub_log(log: &mut ProxyRequestLog) {
             }
         }
     }
-    log.response_body = serde_json::to_string_pretty(&Value::Object(kept)).ok();
+    if kept.is_empty() {
+        return None;
+    }
+    serde_json::to_string_pretty(&Value::Object(kept)).ok()
+}
+
+/// 去掉日志里的内容，只留元数据
+pub fn scrub_log(log: &mut ProxyRequestLog) {
+    log.request_body = None;
+    log.upstream_request_body = None;
+    log.response_body = metadata_only_response(log.response_body.as_deref(), true);
+}
+
+/// 流量日志"极简"存储模式（默认）：不存请求和转出报文；成功的响应只留标识和用量，报错保留原报错，
+/// 和 gravitex 的消费日志一样只为对账和排错服务，日志库没有压力
+pub fn apply_minimal_storage(log: &mut ProxyRequestLog) {
+    log.request_body = None;
+    log.upstream_request_body = None;
+    if log.status < 400 {
+        log.response_body = metadata_only_response(log.response_body.as_deref(), false);
+    }
 }
 
 /// 流量日志入库前调用：请求来自 ZDR Token 时去掉内容
@@ -267,6 +285,23 @@ mod tests {
         assert_eq!(v["_zdr"], true);
         assert_eq!(v["response_meta"]["responseId"], "r");
         assert_eq!(v["usage"]["input_tokens"], 1);
+    }
+
+    #[test]
+    fn minimal_storage_keeps_errors_and_usage_only() {
+        let mut ok = sample_log();
+        apply_minimal_storage(&mut ok);
+        assert!(ok.request_body.is_none() && ok.upstream_request_body.is_none());
+        let body = ok.response_body.unwrap();
+        assert!(!body.contains("secret") && !body.contains("_zdr"));
+        assert!(body.contains("responseId"));
+
+        let mut failed = sample_log();
+        failed.status = 429;
+        failed.response_body = Some("{\"error\":{\"code\":429,\"message\":\"quota\"}}".to_string());
+        apply_minimal_storage(&mut failed);
+        assert!(failed.request_body.is_none());
+        assert!(failed.response_body.unwrap().contains("quota"));
     }
 
     #[test]

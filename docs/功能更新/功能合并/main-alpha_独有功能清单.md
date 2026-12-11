@@ -114,6 +114,21 @@
 - **不改官方**：`handlers/common.rs` 的 `build_dual_track_error` 和它的测试不动；monitor 在里层，Manager 流量日志仍记完整诊断
 - **未覆盖**：流式 200 里的 SSE error 事件
 
+### 1.2.5 企业号界面与日志默认值（12-11）
+
+| 文件 | 改动 |
+|---|---|
+| `AccountTable.tsx`、`AccountCard.tsx` | 企业号不显示 cloudcode 的 Gemini 5H / 周配额条（企业接口不返回配额组，恒为 N/A），只留企业周用量条；操作列直接放"详情"按钮（`common.details`，占原切换按钮的位置） |
+| `src-tauri/src/commands/user_token.rs` `create_user_token` | 新建 Token 后 `zdr::set_zdr(id, true)`，默认 ZDR |
+| `src-tauri/src/proxy/config.rs` | `payload_storage_mode` 新增 `minimal` 并设为默认；`update_global_audit_config` 归一化时未知值落到 minimal |
+| `src-tauri/src/proxy/monitor.rs` 入库前、`zdr.rs` `apply_minimal_storage` | minimal：不存请求和转出报文；成功响应只留 `response_meta` 标识（含新加的 `raw_usage` 上游原始用量）、`usage`、`_timing`；报错保留原报错 |
+| `src-tauri/src/proxy/middleware/monitor.rs` `collect_response_meta` | 收集 `raw_usage`（Gemini usageMetadata / OpenAI、Claude usage，按键合并） |
+| `ProxyMonitor.tsx`、`types/config.ts` | 存储模式下拉加"极简"并默认 |
+| `ProxyPoolSettings.tsx` | 去掉 ProxyLane 广告横幅 |
+| `pages/TokenStats.tsx` `DEFAULT_PRICING` | 去掉 gemini-pro-orchestrator；Gemini 价格按 gravitex 生产（ModelRatio×2 等）；`PRICING_STORAGE_KEY` 换成 `_v2026_12` 让旧缓存作废 |
+
+服务器 12-11 已通过 `/api/config` 把现网存储模式从 simple 切到 minimal（旧配置文件里写死了 simple，改默认值不影响它）。
+
 ### 1.3 仓库内文档（不进官方，合并一般不冲突）
 
 | 文件 | 内容 |
@@ -160,6 +175,8 @@ grep -c "pub mod business" src-tauri/src/proxy/upstream/mod.rs                  
 grep -c "business::route_for_request\|business_route" src-tauri/src/proxy/upstream/client.rs   # 预期：≥ 3
 grep -c "business::route_for_account" src-tauri/src/modules/quota.rs               # 预期：1
 grep -c "business-route" src-tauri/src/proxy/server.rs                             # 预期：1
+grep -c "apply_minimal_storage" src-tauri/src/proxy/monitor.rs                         # 预期：1
+grep -c "zdr::set_zdr" src-tauri/src/commands/user_token.rs                         # 预期：1
 grep -c "concise_error_middleware" src-tauri/src/proxy/server.rs                     # 预期：1
 grep -c "rewrite_quota_pool_exhausted" src-tauri/src/proxy/upstream/client.rs          # 预期：1
 grep -c "business::apply_project\|business::auto_detect_project" src-tauri/src/proxy/server.rs    # 预期：2

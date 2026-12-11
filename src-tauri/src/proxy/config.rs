@@ -531,10 +531,11 @@ pub fn update_global_audit_config(
     thinking_max_memory_turns: Option<u32>,
     enable_global_compaction_strip: Option<bool>,
 ) {
-    let mode = if payload_storage_mode == "full" {
-        "full"
-    } else {
-        "simple"
+    // [GravitexAI] 新增 minimal（只记报错和用量），并作为默认
+    let mode = match payload_storage_mode.as_str() {
+        "full" => "full",
+        "simple" => "simple",
+        _ => "minimal",
     };
     write_or_init(&GLOBAL_PAYLOAD_STORAGE_MODE, mode.to_string());
     write_or_init(
@@ -898,7 +899,7 @@ fn default_cowork_compact_threshold() -> u32 {
 }
 
 fn default_payload_storage_mode() -> String {
-    "simple".to_string()
+    "minimal".to_string() // [GravitexAI] 默认只记报错和用量
 }
 fn default_log_retention_days() -> u32 {
     30

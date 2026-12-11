@@ -68,7 +68,7 @@ pub async fn list_user_tokens() -> Result<Vec<UserToken>, String> {
 /// 创建新令牌
 #[tauri::command]
 pub async fn create_user_token(request: CreateTokenRequest) -> Result<UserToken, String> {
-    user_token_db::create_token(
+    let token = user_token_db::create_token(
         request.username,
         request.expires_type,
         request.description,
@@ -78,7 +78,10 @@ pub async fn create_user_token(request: CreateTokenRequest) -> Result<UserToken,
         request.custom_expires_at,
         request.allowed_account_ids,
         request.model_access,
-    )
+    )?;
+    // [GravitexAI] 新建的 Token 默认开 ZDR，需要排查时再在 Token 页手动关
+    crate::proxy::zdr::set_zdr(&token.id, true)?;
+    Ok(token)
 }
 
 /// 更新令牌

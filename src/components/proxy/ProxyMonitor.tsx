@@ -1321,16 +1321,18 @@ export const ProxyMonitor: React.FC<ProxyMonitorProps> = ({ className }) => {
                                             </label>
                                             <select
                                                 className="select select-xs select-bordered bg-gray-50 dark:bg-base-200 border-gray-300 dark:border-base-300 text-gray-800 dark:text-white w-full text-xs"
-                                                value={appConfig.proxy.experimental?.payload_storage_mode || 'simple'}
+                                                value={appConfig.proxy.experimental?.payload_storage_mode || 'minimal'}
                                                 onChange={(e) => updateExperimentalField('payload_storage_mode', e.target.value)}
                                             >
-                                                <option value="simple">{t('proxy.config.experimental.payload_mode_simple', { defaultValue: '简要模式 (推荐)' })}</option>
+                                                {/* [GravitexAI] 极简：不存请求和转出报文，成功只留标识和用量，报错留原报错（默认） */}
+                                                <option value="minimal">{t('proxy.config.experimental.payload_mode_minimal', { defaultValue: '极简（只记报错和用量，默认）' })}</option>
+                                                <option value="simple">{t('proxy.config.experimental.payload_mode_simple_alpha', { defaultValue: '简要模式' })}</option>
                                                 <option value="full">{t('proxy.config.experimental.payload_mode_full', { defaultValue: '完整原文 (排错)' })}</option>
                                             </select>
                                         </div>
                                     </div>
                                     <p className="text-[10px] text-gray-500 dark:text-gray-400 leading-tight">
-                                        {t('proxy.config.experimental.payload_storage_mode_desc', { defaultValue: '简要模式避免工具参数与图片撑爆日志库；排错时可切完整模式。' })}
+                                        {t('proxy.config.experimental.payload_storage_mode_desc_alpha', { defaultValue: '默认极简：不存请求报文和转出报文，成功只记模型版本、响应 ID 和用量，失败记录报错原文；排错时可临时切到简要或完整模式。' })}
                                     </p>
                                 </div>
                                 <div>

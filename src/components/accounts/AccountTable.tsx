@@ -46,6 +46,7 @@ import {
     Shield,
     Eye,
     EyeOff,
+    Info,
 } from 'lucide-react';
 import { type Account, type ActiveClientsStatus, getAccountTier, hasAccountFlagshipCapability, hasCustomModelPriorities } from '../../types/account';
 import { formatAccountPriorityBadge, formatAccountPriorityTooltip } from '../../utils/modelPriority';
@@ -727,7 +728,7 @@ function AccountRowContent({
                             {t('accounts.view_error')}
                         </button>
                     </div>
-                ) : (
+                ) : tier === 'enterprise' ? null /* [GravitexAI] 企业号不走 cloudcode 配额组，5H/周配额条恒为 N/A，只看下方企业周用量 */ : (
                     <div className="flex flex-col gap-1.5 py-0.5">
                         {(() => {
                             const nonArgonSummaries = groupSummaries.filter(s => s.key !== 'argon');
@@ -834,6 +835,16 @@ function AccountRowContent({
                         <span className="truncate">
                             {account.proxy_disabled ? t('accounts.action_enable', '启用') : t('accounts.action_disable', '停用')}
                         </span>
+                    </button>
+
+                    {/* [GravitexAI] 账号详情从"更多"里拿出来直接放操作列（客户端切换按钮已隐藏，正好空出一格） */}
+                    <button
+                        className="flex items-center justify-center gap-0.5 px-1 py-1 rounded-lg text-xs font-semibold transition-all shadow-xs bg-blue-50 dark:bg-blue-900/20 text-blue-600 dark:text-blue-400 hover:bg-blue-100 dark:hover:bg-blue-900/40 border border-blue-200/60 dark:border-blue-800/40 active:scale-95"
+                        onClick={(e) => { e.stopPropagation(); onViewDetails(); }}
+                        title={t('accounts.actions_modal.tools.details', '账号详细信息')}
+                    >
+                        <Info className="w-3 h-3 flex-shrink-0" />
+                        <span className="truncate">{t('common.details', '详情')}</span>
                     </button>
 
                     {/* 4. 更多 */}

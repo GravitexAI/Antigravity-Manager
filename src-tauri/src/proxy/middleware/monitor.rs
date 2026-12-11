@@ -757,6 +757,21 @@ fn collect_response_meta(json: &Value, meta: &mut serde_json::Map<String, Value>
             }
         }
     }
+    // 上游原始用量：Gemini usageMetadata / OpenAI、Claude usage。按键合并，Claude 流式的输入、输出分两块给
+    for key in ["usageMetadata", "usage"] {
+        if let Some(usage) = obj.get(key).and_then(|u| u.as_object()) {
+            let entry = meta
+                .entry("raw_usage".to_string())
+                .or_insert_with(|| Value::Object(serde_json::Map::new()));
+            if let Some(merged) = entry.as_object_mut() {
+                for (k, v) in usage {
+                    if !v.is_null() {
+                        merged.insert(k.clone(), v.clone());
+                    }
+                }
+            }
+        }
+    }
     // v1internal 信封 / Responses 事件的 response / Claude message_start 的 message
     for nested in ["response", "message"] {
         if let Some(inner) = obj.get(nested).filter(|v| v.is_object()) {

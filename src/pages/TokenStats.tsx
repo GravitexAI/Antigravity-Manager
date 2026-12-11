@@ -101,15 +101,20 @@ export interface TokenStatsSummary {
 }
 
 export const DEFAULT_PRICING: Record<string, ModelPricingRule> = {
-    // Google Gemini 家族系列
+    // Google Gemini 家族系列（[GravitexAI] 12-11 按 gravitex 生产价格：输入 = ModelRatio×2，输出 = 输入×CompletionRatio，缓存读 = 输入×CacheRatio）
     'gemini-flash': { input: 0.75, output: 3.75, cached: 0.075 },
     'gemini-pro': { input: 2.00, output: 12.00, cached: 0.20 },
     'gemini-2.0-flash': { input: 0.10, output: 0.40, cached: 0.025 },
-    'gemini-4-neon': { input: 2.00, output: 12.00, cached: 0.20 },
-    'gemini-4-carbon': { input: 2.00, output: 12.00, cached: 0.20 },
-    'gemini-4-argon': { input: 2.00, output: 12.00, cached: 0.20 },
-    'gemini-4-hydrogen': { input: 0.75, output: 3.75, cached: 0.075 },
-    'gemini-pro-orchestrator': { input: 2.00, output: 12.00, cached: 0.20 },
+    'gemini-4-carbon': { input: 4.00, output: 20.00, cached: 0.20 },
+    'gemini-4-argon': { input: 4.00, output: 20.00, cached: 0.20 },
+    'gemini-4-neon': { input: 3.00, output: 15.00, cached: 0.15 },
+    'gemini-4-hydrogen': { input: 1.50, output: 7.50, cached: 0.075 },
+    'gemini-3.8-flash': { input: 0.75, output: 3.75, cached: 0.075 },
+    'gemini-3.7-flash': { input: 0.75, output: 3.75, cached: 0.075 },
+    'gemini-3.6-flash': { input: 0.75, output: 3.75, cached: 0.075 },
+    'gemini-3.5-flash-lite': { input: 0.30, output: 2.50, cached: 0.03 },
+    'gemini-3.1-pro': { input: 2.00, output: 12.00, cached: 0.20 }, // 生产是分档计费，这里取 ≤20 万档
+    'gemini-3-pro-image': { input: 2.00, output: 12.00, cached: 0.20 },
     // Anthropic Claude 家族系列
     'claude-sonnet': { input: 3.00, output: 15.00, cached: 0.30 },
     'claude-opus': { input: 5.00, output: 25.00, cached: 0.50 },
@@ -125,7 +130,7 @@ export const DEFAULT_PRICING: Record<string, ModelPricingRule> = {
     'default': { input: 1.00, output: 5.00, cached: 0.10 },
 };
 
-const PRICING_STORAGE_KEY = 'antigravity_model_pricing_v2026';
+const PRICING_STORAGE_KEY = 'antigravity_model_pricing_v2026_12'; // [GravitexAI] 12-11 换成生产价格，旧缓存作废
 const DASHBOARD_MODE_KEY = 'antigravity_token_stats_dashboard_mode';
 const TIME_RANGE_KEY = 'antigravity_token_stats_time_range';
 const MINUTE_SPAN_KEY = 'antigravity_token_stats_minute_span';

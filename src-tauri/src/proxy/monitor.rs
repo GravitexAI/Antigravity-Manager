@@ -637,6 +637,10 @@ impl ProxyMonitor {
         // Save to DB (respect server-side simple/full storage mode)
         let mut log_to_save = log;
         let storage_mode = crate::proxy::config::get_payload_storage_mode();
+        // [GravitexAI] 极简模式（默认）：只留报错和用量，见 zdr::apply_minimal_storage
+        if storage_mode == "minimal" {
+            crate::proxy::zdr::apply_minimal_storage(&mut log_to_save);
+        }
         log_to_save.request_body = crate::proxy::payload_audit::apply_storage_mode_to_body(
             log_to_save.request_body,
             &storage_mode,

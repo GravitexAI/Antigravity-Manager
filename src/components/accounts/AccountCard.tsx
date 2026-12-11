@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { motion } from 'framer-motion';
-import { RefreshCw, Lock, Ban, Diamond, Gem, Zap, Circle, Clock, Tag, Power, MoreHorizontal, BookCopy, Check, Trash2, X, Shield } from 'lucide-react';
+import { RefreshCw, Lock, Ban, Diamond, Gem, Zap, Circle, Clock, Tag, Power, MoreHorizontal, BookCopy, Check, Trash2, X, Shield, Info } from 'lucide-react';
 import { Account, ActiveClientsStatus, getAccountTier, hasAccountFlagshipCapability, hasCustomModelPriorities } from '../../types/account';
 import { formatAccountPriorityBadge, formatAccountPriorityTooltip } from '../../utils/modelPriority';
 import { cn } from '../../utils/cn';
@@ -471,7 +471,7 @@ function AccountCard({ account, selected, onSelect, isCurrent: propIsCurrent, ac
                             {t('accounts.view_error')}
                         </button>
                     </div>
-                ) : (
+                ) : tier === 'enterprise' ? null /* [GravitexAI] 企业号不走 cloudcode 配额组，5H/周配额条恒为 N/A，只看下方企业周用量 */ : (
                     <div className="flex flex-col gap-1.5 content-start">
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                             {groupSummaries.filter(s => s.key !== 'argon').map((summary) => (
@@ -548,6 +548,17 @@ function AccountCard({ account, selected, onSelect, isCurrent: propIsCurrent, ac
                 >
                     <Power className="w-3.5 h-3.5" />
                     <span>{account.proxy_disabled ? t('accounts.action_enable', '启用') : t('accounts.action_disable', '停用')}</span>
+                </button>
+
+                {/* [GravitexAI] 账号详情直接放出来 */}
+                <button
+                    type="button"
+                    onClick={(e) => { e.stopPropagation(); onViewDetails(); }}
+                    className="flex items-center justify-center gap-1.5 px-2 py-1.5 rounded-lg text-xs font-medium transition-all bg-blue-50 hover:bg-blue-100 dark:bg-blue-900/20 dark:hover:bg-blue-900/40 text-blue-600 dark:text-blue-400 border border-blue-200/60 dark:border-blue-800/40"
+                    title={t('accounts.actions_modal.tools.details', '账号详细信息')}
+                >
+                    <Info className="w-3.5 h-3.5" />
+                    <span>{t('common.details', '详情')}</span>
                 </button>
 
                 {/* 4. 更多 */}
