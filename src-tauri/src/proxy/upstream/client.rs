@@ -2185,11 +2185,21 @@ impl UpstreamClient {
                             continue;
                         }
 
-                        // [GravitexAI] 企业接口额度池用完的 400 改写成 429，走配额耗尽锁号/换号（见 business.rs）
+                        // [GravitexAI] 企业接口额度池用完：400 改写成 429 走锁号换号，并按项目自动停用（见 business.rs）
                         let (resp, status) = if business_route.is_some()
-                            && status == StatusCode::BAD_REQUEST
+                            && (status == StatusCode::BAD_REQUEST
+                                || status == StatusCode::TOO_MANY_REQUESTS)
                         {
                             let body = resp.text().await.unwrap_or_default();
+                            // 额度池用完：同项目账号自动停用，到重置时间自动启用
+                            if body.contains("Quota pool exhausted") {
+                                if let Some(route) = business_route.as_ref() {
+                                    tokio::spawn(super::business::on_quota_pool_exhausted(
+                                        route.project.clone(),
+                                        body.clone(),
+                                    ));
+                                }
+                            }
                             let (status, body) = match super::business::rewrite_quota_pool_exhausted(
                                 status.as_u16(),
                                 &body,

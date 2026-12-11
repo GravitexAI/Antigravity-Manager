@@ -930,10 +930,200 @@ pub fn rewrite_quota_pool_exhausted(status: u16, body: &str) -> Option<String> {
     )
 }
 
+// ===== [GravitexAI] 企业额度池用完：同项目账号自动停用，到重置时间自动启用 =====
+//
+// 额度池按项目算，一个号报 "Quota pool exhausted" 说明同项目的号都用不了。
+// 停用走系统停用（非手动意图），原因写明重置时间；后台每分钟检查一次，到点只恢复本功能停用的号，
+// 手动停用或其他原因停用的号不碰。待恢复名单存 pool_exhausted.json，重启不丢。
+
+const POOL_EXHAUSTED_FILE: &str = "pool_exhausted.json";
+const POOL_EXHAUSTED_REASON_PREFIX: &str = "企业周额度用完";
+
+static POOL_TOKEN_MANAGER: std::sync::OnceLock<Arc<crate::proxy::TokenManager>> =
+    std::sync::OnceLock::new();
+static POOL_EXHAUSTED_LOCK: LazyLock<tokio::sync::Mutex<()>> =
+    LazyLock::new(|| tokio::sync::Mutex::new(()));
+
+fn pool_exhausted_path() -> Option<PathBuf> {
+    crate::modules::account::get_data_dir()
+        .ok()
+        .map(|dir| dir.join(POOL_EXHAUSTED_FILE))
+}
+
+fn load_pool_exhausted() -> HashMap<String, i64> {
+    pool_exhausted_path()
+        .and_then(|path| std::fs::read_to_string(path).ok())
+        .and_then(|raw| serde_json::from_str(&raw).ok())
+        .unwrap_or_default()
+}
+
+fn persist_pool_exhausted(pending: &HashMap<String, i64>) {
+    let Some(path) = pool_exhausted_path() else {
+        return;
+    };
+    if let Ok(raw) = serde_json::to_string_pretty(pending) {
+        if let Err(e) = std::fs::write(path, raw) {
+            tracing::warn!("[Business] Failed to persist {}: {}", POOL_EXHAUSTED_FILE, e);
+        }
+    }
+}
+
+/// 额度池重置时刻（Unix 秒）：优先 quotaResetTimeStamp，其次文案里的 "Resets in 79h16m27s"
+fn pool_reset_at(body: &str, now: i64) -> Option<i64> {
+    if let Some(ts) = crate::proxy::rate_limit::extract_quota_reset_timestamp(body) {
+        return Some(ts);
+    }
+    let (_, rest) = body.split_once("Resets in ")?;
+    let mut seconds = 0f64;
+    let mut number = String::new();
+    for ch in rest.chars() {
+        match ch {
+            '0'..='9' | '.' => number.push(ch),
+            'd' | 'h' | 'm' | 's' => {
+                let value: f64 = number.parse().ok()?;
+                seconds += value
+                    * match ch {
+                        'd' => 86400.0,
+                        'h' => 3600.0,
+                        'm' => 60.0,
+                        _ => 1.0,
+                    };
+                number.clear();
+            }
+            _ => break,
+        }
+    }
+    (seconds > 0.0).then(|| now + seconds.ceil() as i64)
+}
+
+/// 停用原因里给北京时间，方便直接看
+fn beijing_time(ts: i64) -> String {
+    let offset = chrono::FixedOffset::east_opt(8 * 3600).expect("valid offset");
+    chrono::DateTime::from_timestamp(ts, 0)
+        .map(|t| t.with_timezone(&offset).format("%m-%d %H:%M").to_string())
+        .unwrap_or_default()
+}
+
+/// 服务启动时调用：保存 TokenManager 并启动到点恢复的后台任务
+pub fn install_pool_recovery(token_manager: Arc<crate::proxy::TokenManager>) {
+    if POOL_TOKEN_MANAGER.set(token_manager).is_err() {
+        return;
+    }
+    tokio::spawn(async {
+        loop {
+            recover_due_accounts().await;
+            tokio::time::sleep(Duration::from_secs(60)).await;
+        }
+    });
+}
+
+/// 企业接口报额度池用完时调用：同项目的号全部系统停用，记下重置时间
+pub async fn on_quota_pool_exhausted(project: String, body: String) {
+    let _guard = POOL_EXHAUSTED_LOCK.lock().await;
+    let now = chrono::Utc::now().timestamp();
+    let reset_at = pool_reset_at(&body, now).unwrap_or(now + 3600);
+    let reason = format!(
+        "{}（项目 {}），{} 重置后自动启用",
+        POOL_EXHAUSTED_REASON_PREFIX,
+        project,
+        beijing_time(reset_at)
+    );
+    let mut pending = load_pool_exhausted();
+    let accounts: Vec<String> = load_routes()
+        .into_iter()
+        .filter(|(_, route)| route.project == project)
+        .map(|(id, _)| id)
+        .collect();
+    for account_id in accounts {
+        if pending.contains_key(&account_id) {
+            pending.insert(account_id, reset_at);
+            continue;
+        }
+        // 已经被手动或其他原因停用的号不接管，免得到点被误启用
+        match crate::modules::account::load_account(&account_id) {
+            Ok(account) if !account.proxy_disabled => {}
+            _ => continue,
+        }
+        if let Err(e) = crate::modules::account::toggle_proxy_status_with_intent(
+            &account_id,
+            false,
+            Some(&reason),
+            false,
+        ) {
+            tracing::warn!("[Business] Failed to disable {} after pool exhaustion: {}", account_id, e);
+            continue;
+        }
+        pending.insert(account_id.clone(), reset_at);
+        if let Some(tm) = POOL_TOKEN_MANAGER.get() {
+            let _ = tm.reload_account(&account_id).await;
+        }
+        tracing::warn!(
+            "[Business] Quota pool exhausted for project {}, disabled account {} until {}",
+            project,
+            account_id,
+            reset_at
+        );
+    }
+    persist_pool_exhausted(&pending);
+}
+
+async fn recover_due_accounts() {
+    let _guard = POOL_EXHAUSTED_LOCK.lock().await;
+    let mut pending = load_pool_exhausted();
+    if pending.is_empty() {
+        return;
+    }
+    let now = chrono::Utc::now().timestamp();
+    let due: Vec<String> = pending
+        .iter()
+        .filter(|(_, reset_at)| **reset_at <= now)
+        .map(|(id, _)| id.clone())
+        .collect();
+    if due.is_empty() {
+        return;
+    }
+    for account_id in due {
+        pending.remove(&account_id);
+        let Ok(account) = crate::modules::account::load_account(&account_id) else {
+            continue;
+        };
+        let ours = account.proxy_disabled
+            && account
+                .proxy_disabled_reason
+                .as_deref()
+                .is_some_and(|r| r.starts_with(POOL_EXHAUSTED_REASON_PREFIX));
+        if !ours {
+            continue;
+        }
+        if let Err(e) =
+            crate::modules::account::toggle_proxy_status_with_intent(&account_id, true, None, false)
+        {
+            tracing::warn!("[Business] Failed to re-enable {} after pool reset: {}", account_id, e);
+            continue;
+        }
+        if let Some(tm) = POOL_TOKEN_MANAGER.get() {
+            tm.prepare_manual_enable(&account_id);
+            let _ = tm.reload_account(&account_id).await;
+        }
+        tracing::info!("[Business] Quota pool reset, re-enabled account {}", account_id);
+    }
+    persist_pool_exhausted(&pending);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn pool_reset_time_from_timestamp_or_text() {
+        let native = r#"{"error":{"details":[{"metadata":{"quotaResetDelay":"79h16m27.2s","quotaResetTimeStamp":"2026-12-14T09:05:07Z"}}]}}"#;
+        assert_eq!(pool_reset_at(native, 0), Some(1797239107));
+        let text = "Quota pool exhausted. Contact your administrator to enable overages. Resets in 92h16m35s.";
+        assert_eq!(pool_reset_at(text, 1000), Some(1000 + 92 * 3600 + 16 * 60 + 35));
+        assert_eq!(pool_reset_at("no reset here", 1000), None);
+        assert_eq!(beijing_time(1797239107), "12-14 17:05");
+    }
 
     #[test]
     fn quota_pool_exhausted_becomes_429_with_reset_delay() {

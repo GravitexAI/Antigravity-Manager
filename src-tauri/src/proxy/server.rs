@@ -617,6 +617,9 @@ impl AxumServer {
             "Text scheduler initialized"
         );
 
+        // [GravitexAI] 企业额度池用完的号到重置时间自动启用
+        crate::proxy::upstream::business::install_pool_recovery(token_manager.clone());
+
         let state = AppState {
             token_manager: token_manager.clone(),
             custom_mapping: custom_mapping_state.clone(),
