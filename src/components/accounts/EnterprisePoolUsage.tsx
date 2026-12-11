@@ -24,13 +24,23 @@ function money(value: number): string {
 export function EnterprisePoolUsageBar({ accountId, enabled }: EnterprisePoolUsageProps) {
     const [usage, setUsage] = useState<EnterprisePoolUsage | null>(null);
     const [error, setError] = useState('');
+    // 失败画面写在用量前面。换账号或重新打开时要先清掉，否则后面的成功结果出不来。
+    const requestKey = `${accountId}:${enabled ? '1' : '0'}`;
+    const [seenKey, setSeenKey] = useState(requestKey);
+    if (requestKey !== seenKey) {
+        setSeenKey(requestKey);
+        setError('');
+        setUsage(null);
+    }
 
     useEffect(() => {
         if (!enabled) return;
         let cancelled = false;
         getEnterprisePoolUsage(accountId)
             .then((data) => {
-                if (!cancelled) setUsage(data);
+                if (cancelled) return;
+                setError('');
+                setUsage(data);
             })
             .catch((err: unknown) => {
                 if (cancelled) return;
