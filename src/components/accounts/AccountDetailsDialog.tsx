@@ -9,6 +9,7 @@ import { isSupportedDisplayModel } from '../../utils/quotaDisplay';
 import { showToast } from '../common/ToastContainer';
 import { copyToClipboard } from '../../utils/clipboard';
 import { listBusinessProjects, updateAccountModelAccess } from '../../services/accountService';
+import { listAccountLimits, setAccountLimit } from '../../services/accountOps';
 
 // [GravitexAI] 官方给免费号自动填的共享项目，不是用户自己的项目，界面上按"未设置"显示
 const SHARED_FREE_PROJECT = 'aicode-consumers';
@@ -205,6 +206,21 @@ export default function AccountDetailsDialog({
         }
         return { priority: base, model_priorities: mp };
     }, [priorityInput, geminiPriorityInput, claudePriorityInput, specificPriorityInputs, account?.priority]);
+
+    // [GravitexAI] 账号级限流：0 = 跟随全局（API 反代 → 账号轮换与会话调度）
+    const [limitConcurrency, setLimitConcurrency] = useState('0');
+    const [limitRpm, setLimitRpm] = useState('0');
+    const [savingLimit, setSavingLimit] = useState(false);
+    useEffect(() => {
+        if (!account?.id) return;
+        listAccountLimits()
+            .then((map) => {
+                const l = map[account.id];
+                setLimitConcurrency(String(l?.concurrency ?? 0));
+                setLimitRpm(String(l?.rpm ?? 0));
+            })
+            .catch(() => undefined);
+    }, [account?.id]);
 
     // [GravitexAI] 下拉选项：识别成功过的企业项目（hook 必须放在提前 return 之前）
     const [knownProjects, setKnownProjects] = useState<string[]>([]);
@@ -910,6 +926,46 @@ export default function AccountDetailsDialog({
                                 disabled={savingProjectId || fetchingProjectId || projectIdInput.trim() === visibleProjectId(accountProjectId(account))}
                             >
                                 {savingProjectId ? t('common.saving') : t('common.save')}
+                            </button>
+                        </div>
+                    </div>
+
+                    {/* [GravitexAI] 账号级限流 */}
+                    <div className="mb-6 rounded-xl border border-gray-100 dark:border-base-200 p-4">
+                        <div className="flex flex-wrap items-center gap-3">
+                            <span className="text-sm font-bold text-gray-800 dark:text-gray-100">账号限流</span>
+                            <span className="text-[11px] text-gray-400">只对这个号生效，0 表示跟随全局设置（API 反代 → 账号轮换与会话调度）</span>
+                        </div>
+                        <div className="mt-3 flex flex-wrap items-center gap-3 text-xs text-gray-600 dark:text-gray-300">
+                            <label className="flex items-center gap-1.5">
+                                并发上限
+                                <input type="number" min={0} className="w-20 px-2 py-1 rounded-lg border border-gray-200 dark:border-base-300 bg-white dark:bg-base-200 text-right"
+                                    value={limitConcurrency} onChange={(e) => setLimitConcurrency(e.target.value)} />
+                            </label>
+                            <label className="flex items-center gap-1.5">
+                                每分钟请求数（RPM）
+                                <input type="number" min={0} className="w-20 px-2 py-1 rounded-lg border border-gray-200 dark:border-base-300 bg-white dark:bg-base-200 text-right"
+                                    value={limitRpm} onChange={(e) => setLimitRpm(e.target.value)} />
+                            </label>
+                            <button
+                                type="button"
+                                disabled={savingLimit}
+                                className="px-3 py-1 rounded-lg text-xs font-semibold bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-50"
+                                onClick={async () => {
+                                    const c = Math.max(0, Math.floor(Number(limitConcurrency) || 0));
+                                    const r = Math.max(0, Math.floor(Number(limitRpm) || 0));
+                                    setSavingLimit(true);
+                                    try {
+                                        await setAccountLimit(account.id, { concurrency: c, rpm: r });
+                                        showToast(c || r ? `已设置：并发 ${c || '跟随全局'}，RPM ${r || '跟随全局'}` : '已改回跟随全局', 'success');
+                                    } catch (err) {
+                                        showToast(`保存失败：${err}`, 'error');
+                                    } finally {
+                                        setSavingLimit(false);
+                                    }
+                                }}
+                            >
+                                保存
                             </button>
                         </div>
                     </div>

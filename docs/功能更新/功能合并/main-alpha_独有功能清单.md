@@ -142,6 +142,16 @@
 | `src/locales/zh.json`、`en.json` | `priority_hint` 改成越大越优先 |
 | `src/components/accounts/AccountModelTestDialog.tsx`（新增）+ `AccountTable.tsx` / `AccountCard.tsx` | 操作列"测试"按钮，按模型调 `/api/proxy/test-model`（指定账号） |
 
+### 1.2.7 账号管理对齐 new-api 渠道管理（12-12）
+
+- **新增后端** `src-tauri/src/proxy/account_ops.rs`：测活记录（`account_health.json`）、批量测活、定时自动测活（连续失败停用、测通启用，原因前缀"自动测活失败"）、账号级限流（`account_limits.json`）；`server.rs` 启动时 `account_ops::install(token_manager, port)`，注册 5 个路由
+- **改官方文件**：
+  - `text_scheduler.rs` `try_acquire`、`acquire_retry_rpm_ticket`：`cfg = account_ops::apply_limit(self.config(), account_id)`
+  - `token_manager.rs` `get_text_token_scoped`：`if !cfg.is_active() && !account_ops::has_any_limits()`（有账号单独限流时全局没开也走调度器）
+- **新增前端**：`services/accountOps.ts`、`hooks/useAccountHealth.ts`（测活共享状态、停用原因分类）、`components/accounts/HealthSettingsDialog.tsx`、`components/token_stats/ProjectUsageCard.tsx`
+- **改官方前端**：`pages/Accounts.tsx`（测活全部 / 自动测活设置 / 状态筛选 / 按组织分组 `renderGroupedTables` / 批量改优先级、设标签 / 分组时不分页）、`AccountTable.tsx`（最后使用下方测活结果、徽章下停用原因）、`AccountDetailsDialog.tsx`（账号限流区块）、`TokenStats.tsx`（按企业项目汇总卡片）
+- **未做**：网格视图（AccountCard）还没显示测活结果和停用原因
+
 ### 1.3 仓库内文档（不进官方，合并一般不冲突）
 
 | 文件 | 内容 |
@@ -192,6 +202,9 @@ grep -c "install_pool_recovery" src-tauri/src/proxy/server.rs                   
 grep -c "on_quota_pool_exhausted" src-tauri/src/proxy/upstream/client.rs              # 预期：1
 grep -c "apply_minimal_storage" src-tauri/src/proxy/monitor.rs                         # 预期：1
 grep -c "zdr::set_zdr" src-tauri/src/commands/user_token.rs                         # 预期：1
+grep -c "account_ops::install" src-tauri/src/proxy/server.rs                          # 预期：1
+grep -c "account_ops::apply_limit" src-tauri/src/proxy/text_scheduler.rs               # 预期：2
+grep -c "account_ops::has_any_limits" src-tauri/src/proxy/token_manager.rs             # 预期：1
 grep -c "fn flip_priority\|apply_imported_projects" src-tauri/src/proxy/server.rs     # 预期：≥ 2
 grep -c "project_id" src-tauri/src/models/account.rs                                  # 预期：≥ 1（ImportAccountEntry）
 grep -c "concise_error_middleware" src-tauri/src/proxy/server.rs                     # 预期：1

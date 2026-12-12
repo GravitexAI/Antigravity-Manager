@@ -153,7 +153,8 @@ impl TextScheduler {
         account_id: &str,
         normalized_model: &str,
     ) -> Result<TextPermit, SaturationInfo> {
-        let cfg = self.config();
+        // [GravitexAI] 账号单独设了限流时覆盖全局
+        let cfg = crate::proxy::account_ops::apply_limit(self.config(), account_id);
         let now = Instant::now();
         let cutoff = now.checked_sub(RPM_WINDOW).unwrap_or(now);
 
@@ -236,7 +237,8 @@ impl TextScheduler {
         normalized_model: &str,
         wait_budget: Duration,
     ) -> Result<(), u64> {
-        let cfg = self.config();
+        // [GravitexAI] 账号单独设了限流时覆盖全局
+        let cfg = crate::proxy::account_ops::apply_limit(self.config(), account_id);
         if cfg.per_account_rpm == 0 && cfg.per_account_model_rpm == 0 {
             return Ok(());
         }

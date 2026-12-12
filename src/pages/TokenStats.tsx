@@ -41,6 +41,7 @@ import type { ModelShareItem } from '../components/token_stats/TopModelsShareCar
 import { AppleBentoView } from '../components/token_stats/AppleBentoView';
 import { CyberCockpitView } from '../components/token_stats/CyberCockpitView';
 import { PricingModal } from '../components/token_stats/PricingModal';
+import { ProjectUsageCard } from '../components/token_stats/ProjectUsageCard'; // [GravitexAI]
 import {
     resolvePricingRule,
     groupModelTokenStatsByFamily,
@@ -1661,6 +1662,9 @@ const TokenStats: React.FC = () => {
                         </div>
                     </div>
                 )}
+
+                {/* [GravitexAI] 按企业项目汇总（所有看板模式都显示） */}
+                {accountData.length > 0 && <ProjectUsageCard accountData={accountData} />}
 
                 {/* 自定义模型价格模态框 */}
                 <PricingModal

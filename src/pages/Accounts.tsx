@@ -25,6 +25,10 @@ import DeviceFingerprintDialog from "../components/accounts/DeviceFingerprintDia
 import ModalDialog from "../components/common/ModalDialog";
 import Pagination from "../components/common/Pagination";
 import AccountErrorDialog from "../components/accounts/AccountErrorDialog";
+// [GravitexAI] 测活、停用原因筛选、按组织分组
+import HealthSettingsDialog from "../components/accounts/HealthSettingsDialog";
+import { EnterprisePoolUsageBar } from "../components/accounts/EnterprisePoolUsage";
+import { testAccounts, useAccountHealth, disableCategory, DISABLE_CATEGORY_LABELS, type DisableCategory } from "../hooks/useAccountHealth";
 import { showToast } from "../components/common/ToastContainer";
 import { exportAccounts } from "../services/accountService";
 import { copyToClipboard } from "../utils/clipboard";
@@ -83,6 +87,13 @@ function Accounts() {
 
   const [searchQuery, setSearchQuery] = useState('');
   const [filter, setFilter] = useState<FilterType>('all');
+  // [GravitexAI] 停用原因筛选、按组织（企业项目）分组、自动测活设置
+  const [reasonFilter, setReasonFilter] = useState<DisableCategory | 'all'>('all');
+  const [groupByProject, setGroupByProject] = useState<boolean>(() => {
+    try { return localStorage.getItem('gx_accounts_group_by_project') === '1'; } catch { return false; }
+  });
+  const [healthSettingsOpen, setHealthSettingsOpen] = useState(false);
+  const healthState = useAccountHealth();
   const [importProgress, setImportProgress] = useState<{
     current: number;
     total: number;
@@ -372,10 +383,17 @@ function Accounts() {
 
   // 过滤和搜索最终结果
   const filteredAccounts = useMemo(() => {
-    if (filter === "all") return searchedAccounts;
-    if (filter === "abnormal") return searchedAccounts.filter(isAccountAbnormal);
-    return searchedAccounts.filter((a) => getAccountTier(a) === filter);
-  }, [searchedAccounts, filter]);
+    const byTier =
+      filter === "all"
+        ? searchedAccounts
+        : filter === "abnormal"
+          ? searchedAccounts.filter(isAccountAbnormal)
+          : searchedAccounts.filter((a) => getAccountTier(a) === filter);
+    // [GravitexAI] 按停用原因再筛一层
+    if (reasonFilter === 'all') return byTier;
+    return byTier.filter((a) => disableCategory(a) === reasonFilter);
+  }, [searchedAccounts, filter, reasonFilter]);
+
 
   const hasDedicatedArgonGroup = useMemo(
     () => hasAnyDedicatedArgonQuota(filteredAccounts),
@@ -386,6 +404,18 @@ function Accounts() {
     () => sortAccounts(filteredAccounts, sortState),
     [filteredAccounts, sortState],
   );
+
+  // [GravitexAI] 按企业项目分组（同一个组织共用周额度）
+  const projectGroups = useMemo(() => {
+    const groups = new Map<string, Account[]>();
+    for (const a of sortedAccounts) {
+      const key = (a.token?.project_id ?? a.project_id ?? '').trim() || '';
+      const list = groups.get(key) || [];
+      list.push(a);
+      groups.set(key, list);
+    }
+    return [...groups.entries()].sort((x, y) => (x[0] === '' ? 1 : y[0] === '' ? -1 : x[0].localeCompare(y[0])));
+  }, [sortedAccounts]);
 
   // Pagination Logic (applied after global sort across all filtered accounts)
   const paginatedAccounts = useMemo(() => {
@@ -913,6 +943,76 @@ function Accounts() {
     }
   };
 
+  // [GravitexAI] 列表渲染抽出来：普通模式一张表，分组模式每个企业项目一张表
+  const renderAccountTable = (list: Account[], total: number) => (
+    <AccountTable
+    accounts={list}
+    selectedIds={selectedIds}
+    refreshingIds={refreshingIds}
+    onToggleSelect={handleToggleSelect}
+    onToggleAll={handleToggleAll}
+    currentAccountId={currentAccount?.id || null}
+    activeClients={activeClients}
+    switchingAccountId={switchingAccountId}
+    onSwitch={handleSwitch}
+    onRefresh={handleRefresh}
+    onViewDevice={handleViewDevice}
+    onViewDetails={handleViewDetails}
+    onExport={handleExportOne}
+    onDelete={handleDelete}
+    onToggleProxy={(id) =>
+      handleToggleProxy(
+        id,
+        !!accounts.find((a) => a.id === id)?.proxy_disabled,
+      )
+    }
+    onReorder={reorderAccounts}
+    onWarmup={handleWarmup}
+    onUpdateLabel={handleUpdateLabel}
+    onViewError={(id: string) => setErrorAccountId(id)}
+    sortState={sortState}
+    hasArgonQuotaGroup={hasDedicatedArgonGroup}
+    onSortToggle={handleSortToggle}
+    onQuotaMetricChange={handleQuotaMetricChange}
+    totalSortedCount={total}
+  />
+  );
+
+  const renderGroupedTables = () => (
+    <div className="divide-y divide-gray-100 dark:divide-base-200">
+      {projectGroups.map(([project, list]) => {
+        const enterprise = list.find((a) => getAccountTier(a) === "enterprise");
+        const active = list.filter((a) => !a.proxy_disabled && !a.disabled).length;
+        return (
+          <div key={project || "__none__"} className="py-2">
+            <div className="flex flex-wrap items-center gap-2 px-3 py-1.5">
+              <span className="text-xs font-bold text-gray-800 dark:text-gray-100 font-mono">
+                {project || "未设置企业项目"}
+              </span>
+              <span className="text-[11px] text-gray-500">
+                {list.length} 个号 · 启用 {active}
+              </span>
+              <button
+                type="button"
+                className="text-[11px] text-violet-600 hover:underline disabled:opacity-50"
+                disabled={healthState.testingAll}
+                onClick={() => testAccounts(list.map((a) => a.id))}
+              >
+                测活本组
+              </button>
+              {enterprise && (
+                <div className="flex-1 min-w-[260px] max-w-[640px]">
+                  <EnterprisePoolUsageBar accountId={enterprise.id} enabled projectId={project} />
+                </div>
+              )}
+            </div>
+            {renderAccountTable(list, list.length)}
+          </div>
+        );
+      })}
+    </div>
+  );
+
   return (
     <motion.div
       initial={{ opacity: 0, y: 10 }}
@@ -1214,10 +1314,64 @@ function Accounts() {
           </button>
         </div>
 
+        {/* [GravitexAI] 停用原因筛选 + 按组织分组 */}
+        <select
+          className="px-2 py-1.5 rounded-lg border border-gray-200 dark:border-base-300 bg-white dark:bg-base-100 text-[11px] text-gray-700 dark:text-gray-200"
+          value={reasonFilter}
+          onChange={(e) => { setReasonFilter(e.target.value as DisableCategory | 'all'); setCurrentPage(1); }}
+          title="按停用原因筛选"
+        >
+          <option value="all">状态：全部</option>
+          {(Object.keys(DISABLE_CATEGORY_LABELS) as DisableCategory[]).map((k) => (
+            <option key={k} value={k}>{DISABLE_CATEGORY_LABELS[k]}</option>
+          ))}
+        </select>
+        <button
+          type="button"
+          onClick={() => {
+            const next = !groupByProject;
+            setGroupByProject(next);
+            try { localStorage.setItem('gx_accounts_group_by_project', next ? '1' : '0'); } catch { /* ignore */ }
+          }}
+          className={cn(
+            "px-2 py-1.5 rounded-lg border text-[11px] font-medium transition-colors whitespace-nowrap",
+            groupByProject
+              ? "bg-blue-50 border-blue-200 text-blue-700 dark:bg-blue-900/30 dark:border-blue-800 dark:text-blue-300"
+              : "bg-white border-gray-200 text-gray-600 dark:bg-base-100 dark:border-base-300 dark:text-gray-300"
+          )}
+          title="按企业项目（组织）分组显示，组头显示这个组织的周额度"
+        >
+          按组织分组
+        </button>
+
         <div className="flex-1 min-w-[8px]" />
 
         {/* 操作按钮组 */}
         <div className="flex items-center gap-1.5 shrink-0">
+          {/* [GravitexAI] 一键测活 + 自动测活设置 */}
+          <button
+            type="button"
+            className="px-2.5 py-2 bg-white dark:bg-base-100 border border-gray-200 dark:border-base-300 text-violet-700 dark:text-violet-300 text-xs font-medium rounded-lg hover:bg-violet-50 dark:hover:bg-violet-900/20 transition-colors flex items-center gap-1 shadow-2xs disabled:opacity-60"
+            disabled={healthState.testingAll}
+            onClick={async () => {
+              const ids = selectedIds.size > 0 ? [...selectedIds] : undefined;
+              await testAccounts(ids);
+              showToast(ids ? `已测活 ${ids.length} 个账号` : '全部账号测活完成', 'success');
+            }}
+            title="测活：选中了就测选中的，没选就测全部可用的号；结果显示在列表「最后使用」下方"
+          >
+            {healthState.testingAll ? '测活中…' : selectedIds.size > 0 ? `测活 (${selectedIds.size})` : '测活全部'}
+          </button>
+          <button
+            type="button"
+            className="px-2 py-2 bg-white dark:bg-base-100 border border-gray-200 dark:border-base-300 text-gray-600 dark:text-gray-300 text-xs rounded-lg hover:bg-gray-50 dark:hover:bg-base-200 shadow-2xs"
+            onClick={() => setHealthSettingsOpen(true)}
+            title="自动测活设置"
+          >
+            {healthState.config?.enabled ? `自动测活：每 ${healthState.config.interval_minutes} 分钟` : '自动测活：关'}
+          </button>
+          {healthSettingsOpen && <HealthSettingsDialog onClose={() => setHealthSettingsOpen(false)} />}
+
           <AddAccountDialog onAdd={handleAddAccount} showText={false} />
 
           <RefreshMenuControl
@@ -1316,6 +1470,41 @@ function Accounts() {
           </div>
 
           <div className="flex flex-wrap items-center gap-1.5">
+            {/* [GravitexAI] 批量改优先级 / 设标签 */}
+            <button
+              type="button"
+              onClick={async () => {
+                const input = window.prompt(`把选中的 ${selectedIds.size} 个号的优先级统一改成（1～99，数字越大越优先）：`, '50');
+                if (input === null) return;
+                const value = Number(input.trim());
+                if (!Number.isInteger(value) || value < 1 || value > 99) { showToast('优先级要是 1～99 的整数', 'error'); return; }
+                let ok = 0;
+                for (const id of selectedIds) {
+                  try { await invoke('update_account_priority', { accountId: id, priority: value }); ok++; } catch { /* 继续下一个 */ }
+                }
+                await fetchAccounts(true);
+                showToast(`已改 ${ok}/${selectedIds.size} 个号的优先级为 ${value}`, ok === selectedIds.size ? 'success' : 'warning');
+              }}
+              className="px-2.5 py-1.5 rounded-lg bg-white dark:bg-base-100 border border-gray-200 dark:border-base-300 hover:bg-gray-50 text-gray-700 dark:text-gray-200 text-xs font-medium shadow-2xs"
+            >
+              改优先级 ({selectedIds.size})
+            </button>
+            <button
+              type="button"
+              onClick={async () => {
+                const input = window.prompt(`给选中的 ${selectedIds.size} 个号设置标签（多个用英文逗号分隔，会覆盖原标签；留空清除）：`, '');
+                if (input === null) return;
+                const label = input.split(',').map((x) => x.trim()).filter(Boolean).join(',');
+                let ok = 0;
+                for (const id of selectedIds) {
+                  try { await updateAccountLabel(id, label); ok++; } catch { /* 继续下一个 */ }
+                }
+                showToast(`已设置 ${ok}/${selectedIds.size} 个号的标签`, ok === selectedIds.size ? 'success' : 'warning');
+              }}
+              className="px-2.5 py-1.5 rounded-lg bg-white dark:bg-base-100 border border-gray-200 dark:border-base-300 hover:bg-gray-50 text-gray-700 dark:text-gray-200 text-xs font-medium shadow-2xs"
+            >
+              设标签 ({selectedIds.size})
+            </button>
             <button
               type="button"
               onClick={() => handleBatchToggleProxy(true)}
@@ -1429,37 +1618,7 @@ function Accounts() {
         {viewMode === "list" ? (
           <div className="h-full bg-white dark:bg-base-100 rounded-2xl shadow-sm border border-gray-100 dark:border-base-200 flex flex-col overflow-hidden">
             <div className="flex-1 overflow-y-auto">
-              <AccountTable
-                accounts={paginatedAccounts}
-                selectedIds={selectedIds}
-                refreshingIds={refreshingIds}
-                onToggleSelect={handleToggleSelect}
-                onToggleAll={handleToggleAll}
-                currentAccountId={currentAccount?.id || null}
-                activeClients={activeClients}
-                switchingAccountId={switchingAccountId}
-                onSwitch={handleSwitch}
-                onRefresh={handleRefresh}
-                onViewDevice={handleViewDevice}
-                onViewDetails={handleViewDetails}
-                onExport={handleExportOne}
-                onDelete={handleDelete}
-                onToggleProxy={(id) =>
-                  handleToggleProxy(
-                    id,
-                    !!accounts.find((a) => a.id === id)?.proxy_disabled,
-                  )
-                }
-                onReorder={reorderAccounts}
-                onWarmup={handleWarmup}
-                onUpdateLabel={handleUpdateLabel}
-                onViewError={(id: string) => setErrorAccountId(id)}
-                sortState={sortState}
-                hasArgonQuotaGroup={hasDedicatedArgonGroup}
-                onSortToggle={handleSortToggle}
-                onQuotaMetricChange={handleQuotaMetricChange}
-                totalSortedCount={sortedAccounts.length}
-              />
+              {groupByProject ? renderGroupedTables() : renderAccountTable(paginatedAccounts, sortedAccounts.length)}
             </div>
           </div>
         ) : (
@@ -1493,7 +1652,7 @@ function Accounts() {
       </div>
 
       {/* 极简分页 - 无边框浮动样式 */}
-      {filteredAccounts.length > 0 && (
+      {filteredAccounts.length > 0 && !(groupByProject && viewMode === "list") && (
         <div className="flex-none">
           <Pagination
             currentPage={currentPage}

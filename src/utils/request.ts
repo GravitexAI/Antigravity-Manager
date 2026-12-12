@@ -29,6 +29,12 @@ const COMMAND_MAPPING: Record<string, { url: string; method: 'GET' | 'POST' | 'D
   'list_business_projects': { url: '/api/business-projects', method: 'GET' }, // [GravitexAI]
   'get_enterprise_pool_usage': { url: '/api/accounts/:accountId/enterprise-usage', method: 'GET' }, // [GravitexAI]
   'set_enterprise_pool_limit': { url: '/api/business-projects/:project/limit', method: 'POST' }, // [GravitexAI]
+  // [GravitexAI] 账号测活与账号级限流
+  'get_account_health': { url: '/api/account-health', method: 'GET' },
+  'run_account_health_test': { url: '/api/account-health/test', method: 'POST' },
+  'set_account_health_config': { url: '/api/account-health/config', method: 'POST' },
+  'list_account_limits': { url: '/api/account-limits', method: 'GET' },
+  'set_account_limit': { url: '/api/accounts/:accountId/limits', method: 'POST' },
   'export_accounts': { url: '/api/accounts/export', method: 'POST' },
   'bind_device_profile': { url: '/api/accounts/:accountId/bind-device', method: 'POST' },
   'get_device_profiles': { url: '/api/accounts/:accountId/device-profiles', method: 'GET' },

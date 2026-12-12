@@ -4320,7 +4320,8 @@ impl TokenManager {
                 .unwrap_or_else(|| target_model.to_string());
 
         let cfg = scheduler.config();
-        if !cfg.is_active() {
+        // [GravitexAI] 有账号单独设了限流时，全局没开也要走调度器
+        if !cfg.is_active() && !crate::proxy::account_ops::has_any_limits() {
             let (access_token, project_id, email, account_id, wait_ms) = self
                 .get_token_scoped(
                     quota_group,

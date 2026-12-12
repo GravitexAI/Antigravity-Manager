@@ -80,6 +80,7 @@ import {
 } from '../../utils/accountSort';
 import AccountActionsModal from './AccountActionsModal';
 import AccountModelTestDialog from './AccountModelTestDialog';
+import { useAccountHealth, testAccounts, timeAgo, disableCategory, DISABLE_CATEGORY_LABELS } from '../../hooks/useAccountHealth';
 import SelectionCheckbox from './SelectionCheckbox';
 
 // ============================================================================
@@ -328,6 +329,12 @@ function AccountRowContent({
 
     const [isActionsModalOpen, setIsActionsModalOpen] = useState(false);
     const [isModelTestOpen, setIsModelTestOpen] = useState(false); // [GravitexAI] 模型测试弹窗
+    // [GravitexAI] 测活记录与停用原因
+    const health = useAccountHealth();
+    const healthRecord = health.records[account.id];
+    const healthTesting = health.testingAll || health.testing.has(account.id);
+    const disableCat = disableCategory(account);
+    const disableReason = account.proxy_disabled_reason || account.disabled_reason || '';
     const [actionsModalInitialView, setActionsModalInitialView] = useState<'menu' | 'tags'>('menu');
     const [isCopied, setIsCopied] = useState(false);
 
@@ -697,6 +704,18 @@ function AccountRowContent({
                             </span>
                         )}
                     </div>
+                    {/* [GravitexAI] 列表直接显示停用原因 */}
+                    {disableCat !== 'normal' && disableReason && (
+                        <div
+                            className={cn(
+                                "mt-1 max-w-[280px] truncate text-[10px] leading-tight",
+                                disableCat === 'quota' ? "text-sky-600 dark:text-sky-400" : disableCat === 'manual' ? "text-gray-500" : "text-rose-600 dark:text-rose-400"
+                            )}
+                            title={disableReason}
+                        >
+                            [{DISABLE_CATEGORY_LABELS[disableCat]}] {disableReason}
+                        </div>
+                    )}
 
                 </div>
             </td>
@@ -781,6 +800,24 @@ function AccountRowContent({
                     <span className="text-[10px] text-gray-400 dark:text-gray-500 font-mono whitespace-nowrap leading-tight">
                         {new Date(account.last_used * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
                     </span>
+                    {/* [GravitexAI] 最近一次测活：结果、耗时、时间；点一下立即测 */}
+                    <button
+                        type="button"
+                        onClick={(e) => { e.stopPropagation(); testAccounts([account.id]); }}
+                        disabled={healthTesting}
+                        className="mt-1 text-left text-[10px] leading-tight whitespace-nowrap hover:underline disabled:opacity-60"
+                        title={healthRecord ? `${healthRecord.model} · ${healthRecord.message}${healthRecord.consecutive_failures ? `（连续失败 ${healthRecord.consecutive_failures} 次）` : ''}\n点击重新测活` : '还没测过，点击测活'}
+                    >
+                        {healthTesting ? (
+                            <span className="text-gray-400">测活中…</span>
+                        ) : healthRecord ? (
+                            <span className={healthRecord.success ? "text-emerald-600 dark:text-emerald-400" : "text-rose-600 dark:text-rose-400"}>
+                                {healthRecord.success ? '✓' : '✗'} {healthRecord.duration_ms != null ? `${(healthRecord.duration_ms / 1000).toFixed(1)}s` : (healthRecord.status ? `HTTP ${healthRecord.status}` : '失败')} · {timeAgo(healthRecord.tested_at)}
+                            </span>
+                        ) : (
+                            <span className="text-gray-400">未测活</span>
+                        )}
+                    </button>
                 </div>
             </td>
 

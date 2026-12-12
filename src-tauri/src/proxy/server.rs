@@ -630,6 +630,8 @@ impl AxumServer {
 
         // [GravitexAI] 企业额度池用完的号到重置时间自动启用
         crate::proxy::upstream::business::install_pool_recovery(token_manager.clone());
+        // [GravitexAI] 定时自动测活（失败自动停用、测通自动启用）
+        crate::proxy::account_ops::install(token_manager.clone(), port);
 
         let state = AppState {
             token_manager: token_manager.clone(),
@@ -1083,6 +1085,12 @@ impl AxumServer {
                 get(crate::proxy::upstream::business::admin_get_business_route)
                     .post(crate::proxy::upstream::business::admin_set_business_route),
             )
+            // [GravitexAI] 账号测活与账号级限流
+            .route("/account-health", get(crate::proxy::account_ops::admin_get_health))
+            .route("/account-health/test", post(crate::proxy::account_ops::admin_run_tests))
+            .route("/account-health/config", post(crate::proxy::account_ops::admin_set_config))
+            .route("/account-limits", get(crate::proxy::account_ops::admin_list_limits))
+            .route("/accounts/:accountId/limits", post(crate::proxy::account_ops::admin_set_limit))
             .route(
                 "/business-projects/:project/limit",
                 post(crate::proxy::upstream::business::admin_set_pool_limit),
