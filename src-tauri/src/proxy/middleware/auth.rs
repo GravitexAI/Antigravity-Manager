@@ -292,6 +292,14 @@ async fn auth_middleware_internal(
 
     if authorized {
         Ok(next.run(request).await)
+    } else if force_strict
+        && api_key
+            .as_deref()
+            .map(crate::proxy::operator_role::matches)
+            .unwrap_or(false)
+    {
+        // [GravitexAI] 上号员密码：只放行白名单接口
+        Ok(crate::proxy::operator_role::handle(request, next).await)
     } else if !force_strict && api_key.is_some() {
         // 尝试验证 UserToken
         let token = api_key.as_deref().unwrap();

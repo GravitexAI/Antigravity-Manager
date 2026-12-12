@@ -152,6 +152,13 @@
 - **改官方前端**：`pages/Accounts.tsx`（测活全部 / 自动测活设置 / 状态筛选 / 按组织分组 `renderGroupedTables` / 批量改优先级、设标签 / 分组时不分页）、`AccountTable.tsx`（最后使用下方测活结果、徽章下停用原因）、`AccountDetailsDialog.tsx`（账号限流区块）、`TokenStats.tsx`（按企业项目汇总卡片）
 - **未做**：网格视图（AccountCard）还没显示测活结果和停用原因
 
+### 1.2.8 行内改优先级/权重、账号权重调度、上号员角色（12-12）
+
+- **账号权重**：`account_ops.rs` 的 `AccountLimit.weight`、`weight_of`、`weighted_index`；**改官方** `token_manager.rs` `select_with_p2c_for_model`：有号权重 ≠ 1 时在全部候选里按权重抽两个再走官方比较，否则保持官方等概率
+- **上号员角色**：新增 `src-tauri/src/proxy/operator_role.rs`（`operator_auth.json`、白名单 `allowed`、`/config` 脱敏、`/whoami`、`/operator-role`）；**改官方** `middleware/auth.rs`：管理员密码不匹配时，若是上号员密码走 `operator_role::handle`
+- **前端**：新增 `hooks/useRole.ts`、`hooks/useAccountLimits.ts`、`components/accounts/InlineEditBadge.tsx`、`components/settings/OperatorRoleCard.tsx`；改官方 `Navbar.tsx`（上号员只显示两个菜单并跳转）、`AccountTable.tsx` / `AccountCard.tsx`（优先级/权重徽章可点改、上号员隐藏停用/更多/删除/标签）、`Accounts.tsx`（上号员隐藏导出/预热/自动测活设置/批量操作）、`AccountDetailsDialog.tsx`（权重输入、上号员隐藏限流区）、`Settings.tsx`（账号页签顶部上号员登录卡片）
+- 网格视图（AccountCard）补了测活结果和停用原因
+
 ### 1.3 仓库内文档（不进官方，合并一般不冲突）
 
 | 文件 | 内容 |
@@ -202,6 +209,8 @@ grep -c "install_pool_recovery" src-tauri/src/proxy/server.rs                   
 grep -c "on_quota_pool_exhausted" src-tauri/src/proxy/upstream/client.rs              # 预期：1
 grep -c "apply_minimal_storage" src-tauri/src/proxy/monitor.rs                         # 预期：1
 grep -c "zdr::set_zdr" src-tauri/src/commands/user_token.rs                         # 预期：1
+grep -c "operator_role::handle" src-tauri/src/proxy/middleware/auth.rs                   # 预期：1
+grep -c "account_ops::weighted_index" src-tauri/src/proxy/token_manager.rs              # 预期：2
 grep -c "account_ops::install" src-tauri/src/proxy/server.rs                          # 预期：1
 grep -c "account_ops::apply_limit" src-tauri/src/proxy/text_scheduler.rs               # 预期：2
 grep -c "account_ops::has_any_limits" src-tauri/src/proxy/token_manager.rs             # 预期：1

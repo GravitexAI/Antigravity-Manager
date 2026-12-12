@@ -50,6 +50,7 @@ import {
     FlaskConical,
 } from 'lucide-react';
 import InlineEditBadge from './InlineEditBadge';
+import { useIsOperator } from '../../hooks/useRole';
 import { useAccountLimits, updateAccountLimit, weightOf } from '../../hooks/useAccountLimits';
 import { request as invoke } from '../../utils/request';
 import { type Account, type ActiveClientsStatus, getAccountTier, hasAccountFlagshipCapability, hasCustomModelPriorities } from '../../types/account';
@@ -340,6 +341,7 @@ function AccountRowContent({
     const disableReason = account.proxy_disabled_reason || account.disabled_reason || '';
     // [GravitexAI] 行内改优先级 / 权重
     const accountLimits = useAccountLimits();
+    const isOperator = useIsOperator();
     const fetchAccountsForInline = useAccountStore((st) => st.fetchAccounts);
     const [actionsModalInitialView, setActionsModalInitialView] = useState<'menu' | 'tags'>('menu');
     const [isCopied, setIsCopied] = useState(false);
@@ -441,12 +443,14 @@ function AccountRowContent({
                             type="button"
                             onClick={openTagEditor}
                             className="p-1 rounded hover:bg-orange-50 dark:hover:bg-orange-950/30 text-gray-400 hover:text-orange-600 dark:hover:text-orange-400 transition-colors shrink-0"
+                            style={isOperator ? { display: 'none' } : undefined}
                             title={t('accounts.edit_label', '编辑标签')}
                             aria-label={t('accounts.edit_label', '编辑标签')}
                         >
                             <Tag className="w-3.5 h-3.5" aria-hidden="true" />
                         </button>
                         <button
+                            style={isOperator ? { display: 'none' } : undefined}
                             type="button"
                             onClick={(e) => {
                                 e.stopPropagation();
@@ -654,7 +658,8 @@ function AccountRowContent({
                                         ? "bg-indigo-50 dark:bg-indigo-900/30 text-indigo-700 dark:text-indigo-300 border border-indigo-200/60 dark:border-indigo-800/50"
                                         : "bg-gray-100 dark:bg-base-300 text-gray-500 dark:text-gray-400"
                             )}
-                            onSave={async (v) => {
+                            disabled={isOperator}
+    onSave={async (v) => {
                                 await invoke('update_account_priority', { accountId: account.id, priority: v });
                                 await fetchAccountsForInline(true);
                             }}
@@ -667,7 +672,8 @@ function AccountRowContent({
                             max={100}
                             title="同优先级内被选中的相对概率，默认 1；比如 3 表示被选中的机会是权重 1 的号的 3 倍"
                             className={cn("px-1.5 py-0.5 rounded-md text-[10px] font-bold", weightOf(accountLimits, account.id) !== 1 ? "bg-teal-50 text-teal-700 border border-teal-200/60 dark:bg-teal-900/30 dark:text-teal-300" : "bg-gray-100 dark:bg-base-300 text-gray-500 dark:text-gray-400")}
-                            onSave={(v) => updateAccountLimit(account.id, { weight: v === 1 ? 0 : v })}
+                            disabled={isOperator}
+    onSave={(v) => updateAccountLimit(account.id, { weight: v === 1 ? 0 : v })}
                         />
                         {/* 多标签平铺渲染 (最多显示 2 个，超出的显示 +N 徽章，点击直接编辑标签) */}
                         {tags.length > 0 && (
@@ -892,6 +898,7 @@ function AccountRowContent({
                                     : "bg-teal-50 dark:bg-teal-900/20 text-teal-600 dark:text-teal-400 hover:bg-teal-100 dark:hover:bg-teal-900/40 border border-teal-200/60 dark:border-teal-800/40 active:scale-95"
                         )}
                         onClick={(e) => { e.stopPropagation(); onToggleProxy(); }}
+                    style={isOperator ? { display: 'none' } : undefined}
                         disabled={isBanned}
                         title={isBanned ? t('accounts.banned_tooltip', '账号已被上游封禁（违反服务条款），请提交申诉') : (account.proxy_disabled ? t('accounts.enable_proxy') : t('accounts.disable_proxy'))}
                     >
@@ -929,7 +936,8 @@ function AccountRowContent({
                             setActionsModalInitialView('menu');
                             setIsActionsModalOpen(true);
                         }}
-                        title={t('accounts.actions_modal.title', '账号操作管理')}
+                        style={isOperator ? { display: 'none' } : undefined}
+                    title={t('accounts.actions_modal.title', '账号操作管理')}
                     >
                         <MoreHorizontal className="w-3 h-3 flex-shrink-0" />
                         <span className="truncate">{t('accounts.action_more', '更多')}</span>

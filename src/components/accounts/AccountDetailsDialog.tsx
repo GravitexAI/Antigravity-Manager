@@ -11,6 +11,7 @@ import { copyToClipboard } from '../../utils/clipboard';
 import { listBusinessProjects, updateAccountModelAccess } from '../../services/accountService';
 import { listAccountLimits } from '../../services/accountOps';
 import { updateAccountLimit } from '../../hooks/useAccountLimits';
+import { useIsOperator } from '../../hooks/useRole';
 
 // [GravitexAI] 官方给免费号自动填的共享项目，不是用户自己的项目，界面上按"未设置"显示
 const SHARED_FREE_PROJECT = 'aicode-consumers';
@@ -212,6 +213,7 @@ export default function AccountDetailsDialog({
     const [limitConcurrency, setLimitConcurrency] = useState('0');
     const [limitRpm, setLimitRpm] = useState('0');
     const [limitWeight, setLimitWeight] = useState('1');
+    const isOperator = useIsOperator();
     const [savingLimit, setSavingLimit] = useState(false);
     useEffect(() => {
         if (!account?.id) return;
@@ -933,8 +935,8 @@ export default function AccountDetailsDialog({
                         </div>
                     </div>
 
-                    {/* [GravitexAI] 账号级限流 */}
-                    <div className="mb-6 rounded-xl border border-gray-100 dark:border-base-200 p-4">
+                    {/* [GravitexAI] 账号级限流（上号员不显示） */}
+                    <div className="mb-6 rounded-xl border border-gray-100 dark:border-base-200 p-4" style={isOperator ? { display: 'none' } : undefined}>
                         <div className="flex flex-wrap items-center gap-3">
                             <span className="text-sm font-bold text-gray-800 dark:text-gray-100">账号限流与权重</span>
                             <span className="text-[11px] text-gray-400">只对这个号生效，0 表示跟随全局设置（API 反代 → 账号轮换与会话调度）</span>

@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import { motion } from 'framer-motion';
 import { RefreshCw, Lock, Ban, Diamond, Gem, Zap, Circle, Clock, Tag, Power, MoreHorizontal, BookCopy, Check, Trash2, X, Shield, Info, FlaskConical } from 'lucide-react';
 import InlineEditBadge from './InlineEditBadge';
+import { useIsOperator } from '../../hooks/useRole';
 import { useAccountLimits, updateAccountLimit, weightOf } from '../../hooks/useAccountLimits';
 import { request as invoke } from '../../utils/request';
 import { Account, ActiveClientsStatus, getAccountTier, hasAccountFlagshipCapability, hasCustomModelPriorities } from '../../types/account';
@@ -64,6 +65,7 @@ function AccountCard({ account, selected, onSelect, isCurrent: propIsCurrent, ac
     const [isModelTestOpen, setIsModelTestOpen] = useState(false); // [GravitexAI] 模型测试弹窗
     // [GravitexAI] 行内改优先级 / 权重、测活结果、停用原因
     const accountLimits = useAccountLimits();
+    const isOperator = useIsOperator();
     const fetchAccountsForInline = useAccountStore((st) => st.fetchAccounts);
     const health = useAccountHealth();
     const healthRecord = health.records[account.id];
@@ -194,12 +196,14 @@ function AccountCard({ account, selected, onSelect, isCurrent: propIsCurrent, ac
                             type="button"
                             onClick={openTagEditor}
                             className="p-1 rounded hover:bg-orange-50 dark:hover:bg-orange-950/30 text-gray-400 hover:text-orange-600 dark:hover:text-orange-400 transition-colors shrink-0"
+                            style={isOperator ? { display: 'none' } : undefined}
                             title={t('accounts.edit_label', '编辑标签')}
                             aria-label={t('accounts.edit_label', '编辑标签')}
                         >
                             <Tag className="w-3.5 h-3.5" aria-hidden="true" />
                         </button>
                         <button
+                            style={isOperator ? { display: 'none' } : undefined}
                             type="button"
                             onClick={(e) => {
                                 e.stopPropagation();
@@ -378,7 +382,8 @@ function AccountCard({ account, selected, onSelect, isCurrent: propIsCurrent, ac
                                             ? "bg-indigo-50 dark:bg-indigo-900/30 text-indigo-700 dark:text-indigo-300 border border-indigo-200/60 dark:border-indigo-800/50"
                                             : "bg-gray-100 dark:bg-white/10 text-gray-500 dark:text-gray-400"
                                 )}
-                                onSave={async (v) => {
+                                disabled={isOperator}
+    onSave={async (v) => {
                                     await invoke('update_account_priority', { accountId: account.id, priority: v });
                                     await fetchAccountsForInline(true);
                                 }}
@@ -391,7 +396,8 @@ function AccountCard({ account, selected, onSelect, isCurrent: propIsCurrent, ac
                                 max={100}
                                 title="同优先级内被选中的相对概率，默认 1；比如 3 表示被选中的机会是权重 1 的号的 3 倍"
                                 className={cn("px-1.5 py-0.5 rounded-md text-[10px] font-bold", weightOf(accountLimits, account.id) !== 1 ? "bg-teal-50 text-teal-700 border border-teal-200/60 dark:bg-teal-900/30 dark:text-teal-300" : "bg-gray-100 dark:bg-base-300 text-gray-500 dark:text-gray-400")}
-                                onSave={(v) => updateAccountLimit(account.id, { weight: v === 1 ? 0 : v })}
+                                disabled={isOperator}
+    onSave={(v) => updateAccountLimit(account.id, { weight: v === 1 ? 0 : v })}
                             />
                             {/* 多标签平铺渲染 (最多显示 2 个，超出的显示 +N 徽章，点击直接编辑标签) */}
                             {tags.length > 0 && (
@@ -597,6 +603,7 @@ function AccountCard({ account, selected, onSelect, isCurrent: propIsCurrent, ac
                     type="button"
                     disabled={isBanned}
                     onClick={(e) => { e.stopPropagation(); onToggleProxy(); }}
+                    style={isOperator ? { display: 'none' } : undefined}
                     className={cn(
                         "flex items-center justify-center gap-1.5 px-2 py-1.5 rounded-lg text-xs font-medium transition-all",
                         isBanned
@@ -642,6 +649,7 @@ function AccountCard({ account, selected, onSelect, isCurrent: propIsCurrent, ac
                         setIsActionsModalOpen(true);
                     }}
                     className="flex items-center justify-center gap-1.5 px-2 py-1.5 rounded-lg text-xs font-medium transition-all bg-gray-50 hover:bg-indigo-50 dark:bg-base-200/50 dark:hover:bg-indigo-900/30 text-gray-700 dark:text-gray-300 hover:text-indigo-600 dark:hover:text-indigo-400 border border-gray-200/60 dark:border-base-300"
+                    style={isOperator ? { display: 'none' } : undefined}
                     title={t('common.more', '更多操作')}
                 >
                     <MoreHorizontal className="w-3.5 h-3.5" />

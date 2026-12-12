@@ -1091,6 +1091,12 @@ impl AxumServer {
             .route("/account-health/config", post(crate::proxy::account_ops::admin_set_config))
             .route("/account-limits", get(crate::proxy::account_ops::admin_list_limits))
             .route("/accounts/:accountId/limits", post(crate::proxy::account_ops::admin_set_limit))
+            // [GravitexAI] 上号员角色
+            .route("/whoami", get(crate::proxy::operator_role::admin_whoami))
+            .route(
+                "/operator-role",
+                get(crate::proxy::operator_role::admin_get).post(crate::proxy::operator_role::admin_set),
+            )
             .route(
                 "/business-projects/:project/limit",
                 post(crate::proxy::upstream::business::admin_set_pool_limit),

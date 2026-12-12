@@ -10,10 +10,12 @@ interface InlineEditBadgeProps {
     max: number;
     title?: string;
     className?: string;
+    /** 只读（上号员） */
+    disabled?: boolean;
     onSave: (value: number) => Promise<void>;
 }
 
-export default function InlineEditBadge({ label, display, value, min, max, title, className, onSave }: InlineEditBadgeProps) {
+export default function InlineEditBadge({ label, display, value, min, max, title, className, disabled, onSave }: InlineEditBadgeProps) {
     const [editing, setEditing] = useState(false);
     const [draft, setDraft] = useState(String(value));
     const [saving, setSaving] = useState(false);
@@ -55,6 +57,9 @@ export default function InlineEditBadge({ label, display, value, min, max, title
                 />
             </span>
         );
+    }
+    if (disabled) {
+        return <span className={className} title={title}>{display}</span>;
     }
     return (
         <span

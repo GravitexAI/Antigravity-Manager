@@ -26,6 +26,7 @@ import ModalDialog from "../components/common/ModalDialog";
 import Pagination from "../components/common/Pagination";
 import AccountErrorDialog from "../components/accounts/AccountErrorDialog";
 // [GravitexAI] 测活、停用原因筛选、按组织分组
+import { useIsOperator } from "../hooks/useRole";
 import HealthSettingsDialog from "../components/accounts/HealthSettingsDialog";
 import { EnterprisePoolUsageBar } from "../components/accounts/EnterprisePoolUsage";
 import { testAccounts, useAccountHealth, disableCategory, DISABLE_CATEGORY_LABELS, type DisableCategory } from "../hooks/useAccountHealth";
@@ -93,6 +94,7 @@ function Accounts() {
     try { return localStorage.getItem('gx_accounts_group_by_project') === '1'; } catch { return false; }
   });
   const [healthSettingsOpen, setHealthSettingsOpen] = useState(false);
+  const isOperator = useIsOperator(); // [GravitexAI] 上号员隐藏管理操作
   const healthState = useAccountHealth();
   const [importProgress, setImportProgress] = useState<{
     current: number;
@@ -1366,6 +1368,7 @@ function Accounts() {
             type="button"
             className="px-2 py-2 bg-white dark:bg-base-100 border border-gray-200 dark:border-base-300 text-gray-600 dark:text-gray-300 text-xs rounded-lg hover:bg-gray-50 dark:hover:bg-base-200 shadow-2xs"
             onClick={() => setHealthSettingsOpen(true)}
+            style={isOperator ? { display: 'none' } : undefined}
             title="自动测活设置"
           >
             {healthState.config?.enabled ? `自动测活：每 ${healthState.config.interval_minutes} 分钟` : '自动测活：关'}
@@ -1381,6 +1384,7 @@ function Accounts() {
           />
 
           <button
+            style={isOperator ? { display: 'none' } : undefined}
             className={cn(
               "px-2.5 py-2 bg-white dark:bg-base-100 border border-gray-200 dark:border-base-300 text-gray-700 dark:text-gray-200 text-xs font-medium rounded-lg hover:bg-gray-50 dark:hover:bg-base-200 transition-colors flex items-center gap-1.5 shadow-2xs",
               isWarmuping && "opacity-60 cursor-not-allowed",
@@ -1427,6 +1431,7 @@ function Accounts() {
           <button
             className="px-2.5 py-2 bg-white dark:bg-base-100 border border-gray-200 dark:border-base-300 text-gray-700 dark:text-gray-200 text-xs font-medium rounded-lg hover:bg-gray-50 dark:hover:bg-base-200 transition-colors flex items-center gap-1.5 shadow-2xs"
             onClick={handleExport}
+            style={isOperator ? { display: 'none' } : undefined}
             title={
               selectedIds.size > 0
                 ? t("accounts.export_selected", { count: selectedIds.size })
@@ -1469,7 +1474,8 @@ function Accounts() {
             </button>
           </div>
 
-          <div className="flex flex-wrap items-center gap-1.5">
+          {/* [GravitexAI] 上号员不显示批量操作 */}
+          <div className="flex flex-wrap items-center gap-1.5" style={isOperator ? { display: 'none' } : undefined}>
             {/* [GravitexAI] 批量改优先级 / 设标签 */}
             <button
               type="button"

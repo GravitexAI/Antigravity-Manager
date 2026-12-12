@@ -6,6 +6,9 @@ import { NavLogo } from './NavLogo';
 import { NavMenu } from './NavMenu';
 import { NavSettings } from './NavSettings';
 import type { NavItem } from './constants';
+import { useEffect } from 'react';
+import { useLocation, useNavigate } from 'react-router-dom';
+import { useIsOperator, OPERATOR_PATHS } from '../../hooks/useRole';
 
 /**
  * Navbar 主组件
@@ -18,7 +21,17 @@ function Navbar() {
     const { config, updateLanguage, updateTheme } = useConfigStore();
 
     // 创建导航项(包含翻译后的标签)
-    const navItems: NavItem[] = [
+    // [GravitexAI] 上号员只能看账号管理、Token 统计
+    const isOperator = useIsOperator();
+    const location = useLocation();
+    const navigate = useNavigate();
+    useEffect(() => {
+        if (isOperator && !OPERATOR_PATHS.includes(location.pathname)) {
+            navigate('/accounts', { replace: true });
+        }
+    }, [isOperator, location.pathname, navigate]);
+
+    const allNavItems: NavItem[] = [
         { path: '/', label: t('nav.dashboard'), icon: LayoutDashboard, priority: 'high' },
         { path: '/accounts', label: t('nav.accounts'), icon: Users, priority: 'high' },
         { path: '/api-proxy', label: t('nav.proxy'), icon: Network, priority: 'high' },
@@ -30,6 +43,7 @@ function Navbar() {
         { path: '/security', label: t('nav.security'), icon: Lock, priority: 'low' },
         { path: '/settings', label: t('nav.settings'), icon: Settings, priority: 'high' },
     ];
+    const navItems = isOperator ? allNavItems.filter(i => OPERATOR_PATHS.includes(i.path)) : allNavItems;
 
     // 主题切换逻辑(带 View Transition 动画)
     const toggleTheme = async (event: React.MouseEvent<HTMLButtonElement>) => {
