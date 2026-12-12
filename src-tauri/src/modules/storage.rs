@@ -37,6 +37,7 @@ const MANAGED_DOCS: &[&str] = &[
     "business_projects.json",
     "business_routes.json",
     "operator_auth.json",
+    "account_owners.json",
     "pool_exhausted.json",
     "pool_limits.json",
     "zdr_tokens.json",

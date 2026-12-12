@@ -637,6 +637,10 @@ impl AxumServer {
             let tm = token_manager.clone();
             let rt = tokio::runtime::Handle::current();
             crate::modules::storage::on_remote_change(move |key| {
+                if key == "account_owners.json" {
+                    crate::proxy::operator_role::reload_owners();
+                    return;
+                }
                 let Some(id) = key
                     .strip_prefix("accounts/")
                     .and_then(|f| f.strip_suffix(".json"))
@@ -1114,6 +1118,9 @@ impl AxumServer {
             .route("/accounts/:accountId/limits", post(crate::proxy::account_ops::admin_set_limit))
             // [GravitexAI] 上号员角色
             .route("/whoami", get(crate::proxy::operator_role::admin_whoami))
+            .route("/account-owners", get(crate::proxy::operator_role::admin_list_owners))
+            .route("/batch-oauth/links", post(crate::proxy::batch_oauth::admin_create_links))
+            .route("/batch-oauth/complete", post(crate::proxy::batch_oauth::admin_complete))
             .route(
                 "/operators",
                 get(crate::proxy::operator_role::admin_list).post(crate::proxy::operator_role::admin_create),
@@ -4153,7 +4160,7 @@ async fn admin_batch_import_accounts(
 
 /// [GravitexAI] 批量导入后设企业项目：带了 project_id 的按它保存（等同详情里点保存），
 /// 没带的从已登记的企业项目里自动找（等同"自动获取"）。失败不影响导入本身，结果汇总给前端提示。
-async fn apply_imported_projects(
+pub(crate) async fn apply_imported_projects(
     state: &AppState,
     wanted: &[(String, Option<String>)],
 ) -> serde_json::Value {
@@ -5391,7 +5398,7 @@ fn resolve_oauth_redirect_uri(
     )
 }
 
-fn get_oauth_redirect_uri(
+pub(crate) fn get_oauth_redirect_uri(
     port: u16,
     host: Option<&str>,
     proto: Option<&str>,

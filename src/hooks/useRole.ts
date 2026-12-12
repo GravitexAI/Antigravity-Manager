@@ -51,4 +51,4 @@ export function getOperatorName(): string {
 }
 
 /** 上号员能进的页面 */
-export const OPERATOR_PATHS = ['/accounts', '/token-stats'];
+export const OPERATOR_PATHS = ['/accounts'];

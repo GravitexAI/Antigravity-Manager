@@ -27,6 +27,8 @@ import Pagination from "../components/common/Pagination";
 import AccountErrorDialog from "../components/accounts/AccountErrorDialog";
 // [GravitexAI] 测活、停用原因筛选、按组织分组
 import { useIsOperator } from "../hooks/useRole";
+import BatchOAuthDialog from "../components/accounts/BatchOAuthDialog";
+import { useAccountOwners, reloadAccountOwners } from "../hooks/useAccountOwners";
 import HealthSettingsDialog from "../components/accounts/HealthSettingsDialog";
 import { EnterprisePoolUsageBar } from "../components/accounts/EnterprisePoolUsage";
 import { testAccounts, useAccountHealth, disableCategory, DISABLE_CATEGORY_LABELS, type DisableCategory } from "../hooks/useAccountHealth";
@@ -95,6 +97,9 @@ function Accounts() {
   });
   const [healthSettingsOpen, setHealthSettingsOpen] = useState(false);
   const isOperator = useIsOperator(); // [GravitexAI] 上号员隐藏管理操作
+  const [batchOAuthOpen, setBatchOAuthOpen] = useState(false); // [GravitexAI] 批量授权上号
+  const accountOwners = useAccountOwners(!isOperator); // [GravitexAI] 管理员看谁上的号
+  const [ownerFilter, setOwnerFilter] = useState<string>('all');
   const healthState = useAccountHealth();
   const [importProgress, setImportProgress] = useState<{
     current: number;
@@ -392,9 +397,13 @@ function Accounts() {
           ? searchedAccounts.filter(isAccountAbnormal)
           : searchedAccounts.filter((a) => getAccountTier(a) === filter);
     // [GravitexAI] 按停用原因再筛一层
-    if (reasonFilter === 'all') return byTier;
-    return byTier.filter((a) => disableCategory(a) === reasonFilter);
-  }, [searchedAccounts, filter, reasonFilter]);
+    // [GravitexAI] 按上号员筛选（管理员）
+    const byOwner = ownerFilter === 'all'
+      ? byTier
+      : byTier.filter((a) => ownerFilter === 'none' ? !accountOwners[a.id] : accountOwners[a.id]?.operator_id === ownerFilter);
+    if (reasonFilter === 'all') return byOwner;
+    return byOwner.filter((a) => disableCategory(a) === reasonFilter);
+  }, [searchedAccounts, filter, reasonFilter, ownerFilter, accountOwners]);
 
 
   const hasDedicatedArgonGroup = useMemo(
@@ -1316,6 +1325,21 @@ function Accounts() {
           </button>
         </div>
 
+        {/* [GravitexAI] 按上号员筛选（管理员，有上号员上过号时显示） */}
+        {!isOperator && Object.keys(accountOwners).length > 0 && (
+          <select
+            className="px-2 py-1.5 rounded-lg border border-gray-200 dark:border-base-300 bg-white dark:bg-base-100 text-[11px] text-gray-700 dark:text-gray-200"
+            value={ownerFilter}
+            onChange={(e) => { setOwnerFilter(e.target.value); setCurrentPage(1); }}
+            title="按上号员筛选"
+          >
+            <option value="all">上号员：全部</option>
+            {Array.from(new Map(Object.values(accountOwners).map((o) => [o.operator_id, o.operator_name])).entries()).map(([id, name]) => (
+              <option key={id} value={id}>{name}</option>
+            ))}
+            <option value="none">管理员自己上的</option>
+          </select>
+        )}
         {/* [GravitexAI] 停用原因筛选 + 按组织分组 */}
         <select
           className="px-2 py-1.5 rounded-lg border border-gray-200 dark:border-base-300 bg-white dark:bg-base-100 text-[11px] text-gray-700 dark:text-gray-200"
@@ -1375,6 +1399,21 @@ function Accounts() {
           </button>
           {healthSettingsOpen && <HealthSettingsDialog onClose={() => setHealthSettingsOpen(false)} />}
 
+          {/* [GravitexAI] 批量授权上号 */}
+          <button
+            type="button"
+            className="px-2.5 py-2 bg-white dark:bg-base-100 border border-blue-200 dark:border-blue-800/50 text-blue-700 dark:text-blue-300 text-xs font-medium rounded-lg hover:bg-blue-50 dark:hover:bg-blue-900/20 shadow-2xs whitespace-nowrap"
+            onClick={() => setBatchOAuthOpen(true)}
+            title="一次生成多条授权链接，各自授权后把回调地址一起贴回来"
+          >
+            批量授权上号
+          </button>
+          {batchOAuthOpen && (
+            <BatchOAuthDialog
+              onClose={() => setBatchOAuthOpen(false)}
+              onDone={() => { fetchAccounts(); if (!isOperator) reloadAccountOwners(); }}
+            />
+          )}
           <AddAccountDialog onAdd={handleAddAccount} showText={false} />
 
           <RefreshMenuControl

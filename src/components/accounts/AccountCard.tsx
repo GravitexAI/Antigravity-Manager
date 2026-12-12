@@ -3,6 +3,7 @@ import { motion } from 'framer-motion';
 import { RefreshCw, Lock, Ban, Diamond, Gem, Zap, Circle, Clock, Tag, Power, MoreHorizontal, BookCopy, Check, Trash2, X, Shield, Info, FlaskConical } from 'lucide-react';
 import InlineEditBadge from './InlineEditBadge';
 import { useIsOperator } from '../../hooks/useRole';
+import { useAccountOwners } from '../../hooks/useAccountOwners';
 import { useAccountLimits, updateAccountLimit, weightOf } from '../../hooks/useAccountLimits';
 import { request as invoke } from '../../utils/request';
 import { Account, ActiveClientsStatus, getAccountTier, hasAccountFlagshipCapability, hasCustomModelPriorities } from '../../types/account';
@@ -66,6 +67,7 @@ function AccountCard({ account, selected, onSelect, isCurrent: propIsCurrent, ac
     // [GravitexAI] 行内改优先级 / 权重、测活结果、停用原因
     const accountLimits = useAccountLimits();
     const isOperator = useIsOperator();
+    const accountOwners = useAccountOwners(!isOperator);
     const fetchAccountsForInline = useAccountStore((st) => st.fetchAccounts);
     const health = useAccountHealth();
     const healthRecord = health.records[account.id];
@@ -399,6 +401,15 @@ function AccountCard({ account, selected, onSelect, isCurrent: propIsCurrent, ac
                                 disabled={isOperator}
     onSave={(v) => updateAccountLimit(account.id, { weight: v === 1 ? 0 : v })}
                             />
+                            {/* [GravitexAI] 管理员看谁上的号 */}
+                            {accountOwners[account.id] && (
+                                <span
+                                    className="px-1.5 py-0.5 rounded-md text-[10px] font-bold bg-violet-50 text-violet-700 border border-violet-200/60 dark:bg-violet-900/30 dark:text-violet-300"
+                                    title={`上号员 ${accountOwners[account.id].operator_name} 于 ${new Date(accountOwners[account.id].added_at * 1000).toLocaleString('zh-CN', { hour12: false })} 上的号`}
+                                >
+                                    上号员: {accountOwners[account.id].operator_name}
+                                </span>
+                            )}
                             {/* 多标签平铺渲染 (最多显示 2 个，超出的显示 +N 徽章，点击直接编辑标签) */}
                             {tags.length > 0 && (
                                 <>

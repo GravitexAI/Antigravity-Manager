@@ -109,7 +109,6 @@ pub fn allowed(method: &Method, path: &str) -> bool {
             || p == "/account-health"
             || p == "/account-limits"
             || p.starts_with("/business-projects")
-            || p.starts_with("/stats/")
             || p == "/auth/url"
             || p == "/config"
             || p == "/proxy/status"
@@ -129,6 +128,8 @@ pub fn allowed(method: &Method, path: &str) -> bool {
                 | "/accounts/oauth/submit-code"
                 | "/account-health/test"
                 | "/proxy/test-model"
+                | "/batch-oauth/links"
+                | "/batch-oauth/complete"
         ) || (seg.len() == 3
             && seg[0] == "accounts"
             && matches!(seg[2], "project-id" | "auto-fetch-project-id"));
@@ -173,17 +174,88 @@ fn forbidden() -> Response {
         .into_response()
 }
 
+/// 会新增账号的接口：请求前后比对账号 ID，新出现的记到这个上号员名下
+fn adds_accounts(method: &Method, p: &str) -> bool {
+    *method == Method::POST
+        && matches!(
+            p,
+            "/accounts"
+                | "/accounts/batch-import"
+                | "/accounts/import/v1"
+                | "/accounts/oauth/complete"
+                | "/accounts/oauth/submit-code"
+                | "/batch-oauth/complete"
+        )
+}
+
+/// `/accounts/<id>/...` 里的账号 ID（排除 oauth、import 这类固定路径）
+fn account_id_in_path(p: &str) -> Option<&str> {
+    let seg: Vec<&str> = p.trim_start_matches('/').split('/').collect();
+    if seg.len() >= 2 && seg[0] == "accounts" {
+        let id = seg[1];
+        let reserved = [
+            "oauth", "batch-import", "import", "refresh", "current", "export", "reorder",
+            "bulk-delete", "switch", "warmup", "sync", "device-preview", "restore-original",
+        ];
+        if !reserved.contains(&id) {
+            return Some(id);
+        }
+    }
+    None
+}
+
+fn deny(msg: &str) -> Response {
+    (StatusCode::FORBIDDEN, Json(serde_json::json!({ "error": msg }))).into_response()
+}
+
+/// 同一时间只处理一个"新增账号"请求，避免两个上号员同时上号时归属算错
+static ADD_LOCK: once_cell::sync::Lazy<tokio::sync::Mutex<()>> =
+    once_cell::sync::Lazy::new(|| tokio::sync::Mutex::new(()));
+
+async fn read_json_body(request: Request) -> Result<(axum::http::request::Parts, serde_json::Value), Response> {
+    let (parts, body) = request.into_parts();
+    let bytes = axum::body::to_bytes(body, 4 * 1024 * 1024)
+        .await
+        .map_err(|_| bad_request("请求体过大"))?;
+    let json = if bytes.is_empty() {
+        serde_json::json!({})
+    } else {
+        serde_json::from_slice(&bytes).map_err(|_| bad_request("请求体不是 JSON"))?
+    };
+    Ok((parts, json))
+}
+
+fn rebuild(mut parts: axum::http::request::Parts, json: &serde_json::Value) -> Request {
+    parts.headers.remove(axum::http::header::CONTENT_LENGTH);
+    Request::from_parts(parts, Body::from(json.to_string()))
+}
+
+async fn response_json(response: Response) -> Result<(axum::http::response::Parts, serde_json::Value), Response> {
+    let (parts, body) = response.into_parts();
+    let bytes = axum::body::to_bytes(body, 64 * 1024 * 1024)
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())?;
+    let json = serde_json::from_slice(&bytes).unwrap_or(serde_json::Value::Null);
+    Ok((parts, json))
+}
+
+fn json_response(mut parts: axum::http::response::Parts, json: &serde_json::Value) -> Response {
+    parts.headers.remove(axum::http::header::CONTENT_LENGTH);
+    Response::from_parts(parts, Body::from(json.to_string()))
+}
+
 /// 鉴权中间件确认是上号员密码后调用
 pub async fn handle(key: &str, request: Request, next: Next) -> Response {
-    let Some((id, name)) = find(key) else {
+    let Some((op_id, name)) = find(key) else {
         return StatusCode::UNAUTHORIZED.into_response();
     };
     if let Ok(mut m) = LAST_SEEN.write() {
-        m.insert(id, chrono::Utc::now().timestamp());
+        m.insert(op_id.clone(), chrono::Utc::now().timestamp());
     }
     let method = request.method().clone();
     let path = request.uri().path().to_string();
-    if path.trim_end_matches('/') == "/whoami" {
+    let p = path.trim_end_matches('/').to_string();
+    if p == "/whoami" {
         return Json(serde_json::json!({ "role": "operator", "name": name })).into_response();
     }
     if !allowed(&method, &path) {
@@ -193,21 +265,210 @@ pub async fn handle(key: &str, request: Request, next: Next) -> Response {
     if method != Method::GET {
         tracing::info!("[OperatorRole] {} {} operator={}", method, path, name);
     }
-    let response = next.run(request).await;
-    if method == Method::GET && path.trim_end_matches('/') == "/config" && response.status().is_success() {
-        let (parts, body) = response.into_parts();
-        let Ok(bytes) = axum::body::to_bytes(body, 16 * 1024 * 1024).await else {
-            return StatusCode::INTERNAL_SERVER_ERROR.into_response();
-        };
-        let Ok(mut json) = serde_json::from_slice::<serde_json::Value>(&bytes) else {
-            return forbidden();
-        };
-        redact(&mut json);
-        let mut parts = parts;
-        parts.headers.remove(axum::http::header::CONTENT_LENGTH);
-        return Response::from_parts(parts, Body::from(json.to_string()));
+
+    // 只能操作自己上的号
+    if let Some(account_id) = account_id_in_path(&p) {
+        if !owns(&op_id, account_id) {
+            return deny("这不是你上的号，不能查看或操作");
+        }
     }
-    response
+
+    let mut request = request;
+    // 按号测试 / 测活：请求体里的账号也要是自己的
+    if method == Method::POST && (p == "/proxy/test-model" || p == "/account-health/test") {
+        let (parts, mut json) = match read_json_body(request).await {
+            Ok(v) => v,
+            Err(r) => return r,
+        };
+        if p == "/proxy/test-model" {
+            let target = json
+                .get("targetAccountId")
+                .or_else(|| json.get("target_account_id"))
+                .and_then(|v| v.as_str())
+                .map(str::to_string);
+            match target {
+                Some(t) if owns(&op_id, &t) => {}
+                _ => return deny("只能测试你自己上的号"),
+            }
+        } else {
+            let mine = owned_ids(&op_id);
+            let wanted: Vec<String> = match json.get("account_ids").and_then(|v| v.as_array()) {
+                Some(ids) => ids
+                    .iter()
+                    .filter_map(|v| v.as_str())
+                    .filter(|id| mine.contains(*id))
+                    .map(str::to_string)
+                    .collect(),
+                None => mine.into_iter().collect(),
+            };
+            if wanted.is_empty() {
+                return Json(serde_json::json!({ "tested": 0, "results": [] })).into_response();
+            }
+            json["account_ids"] = serde_json::json!(wanted);
+        }
+        request = rebuild(parts, &json);
+    }
+
+    // 新增账号：前后比对，新出现的号记到这个上号员名下
+    if adds_accounts(&method, &p) {
+        let _guard = ADD_LOCK.lock().await;
+        let before = current_account_ids();
+        let response = next.run(request).await;
+        let after = current_account_ids();
+        let added: Vec<String> = after.difference(&before).cloned().collect();
+        if !added.is_empty() {
+            record_owner(&added, &op_id, &name);
+            tracing::info!("[OperatorRole] operator={} added {} account(s)", name, added.len());
+        }
+        return response;
+    }
+
+    let response = next.run(request).await;
+    if method != Method::GET || !response.status().is_success() {
+        return response;
+    }
+
+    // 返回内容过滤：只留自己的号；配置抹掉密钥
+    match p.as_str() {
+        "/config" => {
+            let (parts, mut json) = match response_json(response).await {
+                Ok(v) => v,
+                Err(r) => return r,
+            };
+            redact(&mut json);
+            json_response(parts, &json)
+        }
+        "/accounts" => {
+            let (parts, mut json) = match response_json(response).await {
+                Ok(v) => v,
+                Err(r) => return r,
+            };
+            let mine = owned_ids(&op_id);
+            if let Some(list) = json.get_mut("accounts").and_then(|v| v.as_array_mut()) {
+                list.retain(|a| a.get("id").and_then(|v| v.as_str()).map_or(false, |id| mine.contains(id)));
+            }
+            let current_is_mine = json
+                .get("current_account_id")
+                .and_then(|v| v.as_str())
+                .map_or(false, |id| mine.contains(id));
+            if !current_is_mine {
+                json["current_account_id"] = serde_json::Value::Null;
+            }
+            json_response(parts, &json)
+        }
+        "/accounts/current" => {
+            let (parts, json) = match response_json(response).await {
+                Ok(v) => v,
+                Err(r) => return r,
+            };
+            let mine = json
+                .get("id")
+                .and_then(|v| v.as_str())
+                .map_or(false, |id| owns(&op_id, id));
+            json_response(parts, if mine { &json } else { &serde_json::Value::Null })
+        }
+        "/account-health" | "/account-limits" => {
+            let (parts, mut json) = match response_json(response).await {
+                Ok(v) => v,
+                Err(r) => return r,
+            };
+            let mine = owned_ids(&op_id);
+            // 测活：{config, records:{id:..}}；限流：{id:..}
+            let map = if p == "/account-health" {
+                json.get_mut("records")
+            } else {
+                Some(&mut json)
+            };
+            if let Some(obj) = map.and_then(|v| v.as_object_mut()) {
+                obj.retain(|id, _| mine.contains(id));
+            }
+            json_response(parts, &json)
+        }
+        _ => response,
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 账号归属（谁上的号）：account_owners.json，账号 ID → 上号员
+// ---------------------------------------------------------------------------
+
+const OWNERS_FILE: &str = "account_owners.json";
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AccountOwner {
+    pub operator_id: String,
+    pub operator_name: String,
+    pub added_at: i64,
+}
+
+static OWNERS: once_cell::sync::Lazy<RwLock<std::collections::HashMap<String, AccountOwner>>> =
+    once_cell::sync::Lazy::new(|| RwLock::new(load_owners()));
+
+fn owners_path() -> Option<std::path::PathBuf> {
+    crate::modules::account::get_data_dir().ok().map(|d| d.join(OWNERS_FILE))
+}
+
+fn load_owners() -> std::collections::HashMap<String, AccountOwner> {
+    owners_path()
+        .and_then(|p| crate::modules::storage::read_to_string(p).ok())
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default()
+}
+
+/// 其他机器改了归属文件时重新读（MySQL 存储多机同步）
+pub fn reload_owners() {
+    if let Ok(mut m) = OWNERS.write() {
+        *m = load_owners();
+    }
+}
+
+fn record_owner(account_ids: &[String], op_id: &str, op_name: &str) {
+    let Ok(mut m) = OWNERS.write() else { return };
+    let now = chrono::Utc::now().timestamp();
+    for id in account_ids {
+        m.insert(
+            id.clone(),
+            AccountOwner {
+                operator_id: op_id.to_string(),
+                operator_name: op_name.to_string(),
+                added_at: now,
+            },
+        );
+    }
+    if let Some(path) = owners_path() {
+        let _ = crate::modules::storage::write(path, serde_json::to_string_pretty(&*m).unwrap_or_default());
+    }
+}
+
+fn owns(op_id: &str, account_id: &str) -> bool {
+    OWNERS
+        .read()
+        .map(|m| m.get(account_id).map_or(false, |o| o.operator_id == op_id))
+        .unwrap_or(false)
+}
+
+fn owned_ids(op_id: &str) -> std::collections::HashSet<String> {
+    OWNERS
+        .read()
+        .map(|m| {
+            m.iter()
+                .filter(|(_, o)| o.operator_id == op_id)
+                .map(|(id, _)| id.clone())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn current_account_ids() -> std::collections::HashSet<String> {
+    crate::modules::account::load_account_index()
+        .map(|idx| idx.accounts.into_iter().map(|a| a.id).collect())
+        .unwrap_or_default()
+}
+
+/// GET /api/account-owners（仅管理员）：账号 ID → 上号员
+pub async fn admin_list_owners() -> Response {
+    let m = OWNERS.read().map(|m| m.clone()).unwrap_or_default();
+    Json(m).into_response()
 }
 
 /// GET /api/whoami（管理员走到这里；上号员在 handle 里直接返回）
@@ -367,7 +628,9 @@ mod tests {
     fn operator_allowlist() {
         assert!(allowed(&Method::GET, "/accounts"));
         assert!(allowed(&Method::GET, "/accounts/abc/enterprise-usage"));
-        assert!(allowed(&Method::GET, "/stats/token/summary"));
+        assert!(!allowed(&Method::GET, "/stats/token/summary"));
+        assert!(allowed(&Method::POST, "/batch-oauth/complete"));
+        assert!(!allowed(&Method::GET, "/account-owners"));
         assert!(allowed(&Method::POST, "/accounts/oauth/start"));
         assert!(allowed(&Method::POST, "/accounts/abc/project-id"));
         assert!(allowed(&Method::POST, "/accounts/batch-import"));
@@ -381,6 +644,17 @@ mod tests {
         assert!(!allowed(&Method::POST, "/accounts/oauth/client"));
         assert!(!allowed(&Method::POST, "/operators"));
         assert!(!allowed(&Method::GET, "/operators"));
+    }
+
+    #[test]
+    fn account_id_extraction() {
+        assert_eq!(account_id_in_path("/accounts/abc/project-id"), Some("abc"));
+        assert_eq!(account_id_in_path("/accounts/abc"), Some("abc"));
+        assert_eq!(account_id_in_path("/accounts/oauth/start"), None);
+        assert_eq!(account_id_in_path("/accounts/batch-import"), None);
+        assert_eq!(account_id_in_path("/accounts"), None);
+        assert!(adds_accounts(&Method::POST, "/batch-oauth/complete"));
+        assert!(!adds_accounts(&Method::GET, "/accounts"));
     }
 
     #[test]
