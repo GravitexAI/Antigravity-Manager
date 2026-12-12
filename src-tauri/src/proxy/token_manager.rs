@@ -4026,17 +4026,32 @@ impl TokenManager {
         }
 
         // P2C: 从前 min(P2C_POOL_SIZE, len) 个中随机选 2 个
-        let pool_size = available.len().min(Self::P2C_POOL_SIZE);
+        let mut pool_size = available.len().min(Self::P2C_POOL_SIZE);
         let mut rng = rand::thread_rng();
 
-        let pick1 = rng.gen_range(0..pool_size);
-        let pick2 = rng.gen_range(0..pool_size);
-        // 确保选择不同的两个候选
-        let pick2 = if pick2 == pick1 {
-            (pick1 + 1) % pool_size
+        // [GravitexAI] 账号权重：有号设了权重时，在全部候选里按权重抽两个；没设时保持官方等概率逻辑
+        let weights: Vec<u32> = available
+            .iter()
+            .map(|t| crate::proxy::account_ops::weight_of(&t.account_id))
+            .collect();
+        let (pick1, pick2) = if weights.iter().any(|w| *w != 1) {
+            pool_size = available.len();
+            let p1 = crate::proxy::account_ops::weighted_index(&weights, &mut rng, None).unwrap_or(0);
+            let p2 = crate::proxy::account_ops::weighted_index(&weights, &mut rng, Some(p1))
+                .unwrap_or((p1 + 1) % pool_size);
+            (p1, p2)
         } else {
-            pick2
+            let pick1 = rng.gen_range(0..pool_size);
+            let pick2 = rng.gen_range(0..pool_size);
+            // 确保选择不同的两个候选
+            let pick2 = if pick2 == pick1 {
+                (pick1 + 1) % pool_size
+            } else {
+                pick2
+            };
+            (pick1, pick2)
         };
+        let _ = pool_size;
 
         let c1 = available[pick1];
         let c2 = available[pick2];

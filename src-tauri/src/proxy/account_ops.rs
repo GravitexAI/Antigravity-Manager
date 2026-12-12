@@ -59,14 +59,54 @@ pub struct AccountLimit {
     /// 60 秒滑动窗口请求数上限，0 = 跟随全局
     #[serde(default)]
     pub rpm: usize,
+    /// 权重：同优先级内被选中的相对概率，0 = 默认 1（和 new-api 渠道权重一个意思）
+    #[serde(default)]
+    pub weight: u32,
 }
 
 static LIMITS: LazyLock<RwLock<HashMap<String, AccountLimit>>> =
     LazyLock::new(|| RwLock::new(read_json(LIMITS_FILE)));
 
-/// 有任何账号设了单独限流时，文本调度器即使全局没开也要工作
+/// 有任何账号设了单独限流（并发或 RPM）时，文本调度器即使全局没开也要工作；只设权重不算
 pub fn has_any_limits() -> bool {
-    LIMITS.read().map(|m| !m.is_empty()).unwrap_or(false)
+    LIMITS
+        .read()
+        .map(|m| m.values().any(|l| l.concurrency > 0 || l.rpm > 0))
+        .unwrap_or(false)
+}
+
+/// 账号权重，没设为 1
+pub fn weight_of(account_id: &str) -> u32 {
+    LIMITS
+        .read()
+        .ok()
+        .and_then(|m| m.get(account_id).map(|l| l.weight))
+        .filter(|w| *w > 0)
+        .unwrap_or(1)
+}
+
+/// 按权重抽一个下标，`exclude` 不参与（用于 P2C 抽第二个）。全部被排除时返回 None
+pub fn weighted_index<R: rand::Rng>(weights: &[u32], rng: &mut R, exclude: Option<usize>) -> Option<usize> {
+    let total: u64 = weights
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| Some(*i) != exclude)
+        .map(|(_, w)| *w as u64)
+        .sum();
+    if total == 0 {
+        return None;
+    }
+    let mut roll = rng.gen_range(0..total);
+    for (i, w) in weights.iter().enumerate() {
+        if Some(i) == exclude {
+            continue;
+        }
+        if roll < *w as u64 {
+            return Some(i);
+        }
+        roll -= *w as u64;
+    }
+    None
 }
 
 /// 用账号自己的限流覆盖全局配置（只覆盖非 0 的项）
@@ -471,7 +511,7 @@ mod tests {
     fn account_limit_overrides_only_non_zero_fields() {
         {
             let mut map = LIMITS.write().unwrap();
-            map.insert("acc-limit".to_string(), AccountLimit { concurrency: 2, rpm: 0 });
+            map.insert("acc-limit".to_string(), AccountLimit { concurrency: 2, rpm: 0, weight: 0 });
         }
         let global = TextSchedulerConfig {
             per_account_concurrency: 0,
@@ -485,6 +525,20 @@ mod tests {
         assert!(has_any_limits());
         assert_eq!(apply_limit(global, "other").per_account_concurrency, 0);
         LIMITS.write().unwrap().remove("acc-limit");
+    }
+
+    #[test]
+    fn weighted_index_follows_weights_and_excludes() {
+        let mut rng = rand::thread_rng();
+        let weights = [1u32, 3];
+        let mut hits = [0u32; 2];
+        for _ in 0..4000 {
+            hits[weighted_index(&weights, &mut rng, None).unwrap()] += 1;
+        }
+        // 权重 1:3，第二个应占约 75%
+        assert!(hits[1] > 2700 && hits[1] < 3300, "{:?}", hits);
+        assert_eq!(weighted_index(&weights, &mut rng, Some(1)), Some(0));
+        assert_eq!(weighted_index(&[5], &mut rng, Some(0)), None);
     }
 
     #[test]

@@ -9,7 +9,8 @@ import { isSupportedDisplayModel } from '../../utils/quotaDisplay';
 import { showToast } from '../common/ToastContainer';
 import { copyToClipboard } from '../../utils/clipboard';
 import { listBusinessProjects, updateAccountModelAccess } from '../../services/accountService';
-import { listAccountLimits, setAccountLimit } from '../../services/accountOps';
+import { listAccountLimits } from '../../services/accountOps';
+import { updateAccountLimit } from '../../hooks/useAccountLimits';
 
 // [GravitexAI] 官方给免费号自动填的共享项目，不是用户自己的项目，界面上按"未设置"显示
 const SHARED_FREE_PROJECT = 'aicode-consumers';
@@ -210,6 +211,7 @@ export default function AccountDetailsDialog({
     // [GravitexAI] 账号级限流：0 = 跟随全局（API 反代 → 账号轮换与会话调度）
     const [limitConcurrency, setLimitConcurrency] = useState('0');
     const [limitRpm, setLimitRpm] = useState('0');
+    const [limitWeight, setLimitWeight] = useState('1');
     const [savingLimit, setSavingLimit] = useState(false);
     useEffect(() => {
         if (!account?.id) return;
@@ -218,6 +220,7 @@ export default function AccountDetailsDialog({
                 const l = map[account.id];
                 setLimitConcurrency(String(l?.concurrency ?? 0));
                 setLimitRpm(String(l?.rpm ?? 0));
+                setLimitWeight(String(l?.weight && l.weight > 0 ? l.weight : 1));
             })
             .catch(() => undefined);
     }, [account?.id]);
@@ -933,7 +936,7 @@ export default function AccountDetailsDialog({
                     {/* [GravitexAI] 账号级限流 */}
                     <div className="mb-6 rounded-xl border border-gray-100 dark:border-base-200 p-4">
                         <div className="flex flex-wrap items-center gap-3">
-                            <span className="text-sm font-bold text-gray-800 dark:text-gray-100">账号限流</span>
+                            <span className="text-sm font-bold text-gray-800 dark:text-gray-100">账号限流与权重</span>
                             <span className="text-[11px] text-gray-400">只对这个号生效，0 表示跟随全局设置（API 反代 → 账号轮换与会话调度）</span>
                         </div>
                         <div className="mt-3 flex flex-wrap items-center gap-3 text-xs text-gray-600 dark:text-gray-300">
@@ -947,6 +950,11 @@ export default function AccountDetailsDialog({
                                 <input type="number" min={0} className="w-20 px-2 py-1 rounded-lg border border-gray-200 dark:border-base-300 bg-white dark:bg-base-200 text-right"
                                     value={limitRpm} onChange={(e) => setLimitRpm(e.target.value)} />
                             </label>
+                            <label className="flex items-center gap-1.5" title="同优先级内被选中的相对概率，默认 1">
+                                权重
+                                <input type="number" min={1} className="w-16 px-2 py-1 rounded-lg border border-gray-200 dark:border-base-300 bg-white dark:bg-base-200 text-right"
+                                    value={limitWeight} onChange={(e) => setLimitWeight(e.target.value)} />
+                            </label>
                             <button
                                 type="button"
                                 disabled={savingLimit}
@@ -956,8 +964,9 @@ export default function AccountDetailsDialog({
                                     const r = Math.max(0, Math.floor(Number(limitRpm) || 0));
                                     setSavingLimit(true);
                                     try {
-                                        await setAccountLimit(account.id, { concurrency: c, rpm: r });
-                                        showToast(c || r ? `已设置：并发 ${c || '跟随全局'}，RPM ${r || '跟随全局'}` : '已改回跟随全局', 'success');
+                                        const w = Math.max(1, Math.floor(Number(limitWeight) || 1));
+                                        await updateAccountLimit(account.id, { concurrency: c, rpm: r, weight: w === 1 ? 0 : w });
+                                        showToast(`已设置：并发 ${c || '跟随全局'}，RPM ${r || '跟随全局'}，权重 ${w}`, 'success');
                                     } catch (err) {
                                         showToast(`保存失败：${err}`, 'error');
                                     } finally {

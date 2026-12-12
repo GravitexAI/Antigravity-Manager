@@ -23,6 +23,8 @@ export interface HealthConfig {
 export interface AccountLimit {
     concurrency: number;
     rpm: number;
+    /** 同优先级内被选中的相对概率，0/1 = 默认 */
+    weight?: number;
 }
 
 export async function getAccountHealth(): Promise<{ config: HealthConfig; records: Record<string, HealthRecord> }> {

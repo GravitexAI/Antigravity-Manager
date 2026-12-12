@@ -49,6 +49,9 @@ import {
     Info,
     FlaskConical,
 } from 'lucide-react';
+import InlineEditBadge from './InlineEditBadge';
+import { useAccountLimits, updateAccountLimit, weightOf } from '../../hooks/useAccountLimits';
+import { request as invoke } from '../../utils/request';
 import { type Account, type ActiveClientsStatus, getAccountTier, hasAccountFlagshipCapability, hasCustomModelPriorities } from '../../types/account';
 import { formatAccountPriorityBadge, formatAccountPriorityTooltip } from '../../utils/modelPriority';
 import { useTranslation } from 'react-i18next';
@@ -335,6 +338,9 @@ function AccountRowContent({
     const healthTesting = health.testingAll || health.testing.has(account.id);
     const disableCat = disableCategory(account);
     const disableReason = account.proxy_disabled_reason || account.disabled_reason || '';
+    // [GravitexAI] 行内改优先级 / 权重
+    const accountLimits = useAccountLimits();
+    const fetchAccountsForInline = useAccountStore((st) => st.fetchAccounts);
     const [actionsModalInitialView, setActionsModalInitialView] = useState<'menu' | 'tags'>('menu');
     const [isCopied, setIsCopied] = useState(false);
 
@@ -629,7 +635,17 @@ function AccountRowContent({
                             </span>
                         )}
                         {/* 优先级 */}
-                        <span
+                        {/* [GravitexAI] 优先级点一下直接改；旁边加权重 */}
+                        <InlineEditBadge
+                            label={t('accounts.priority')}
+                            display={formatAccountPriorityBadge(account, t('accounts.priority'))}
+                            value={account.priority ?? 50}
+                            min={1}
+                            max={99}
+                            title={formatAccountPriorityTooltip(account, {
+                                priority: t('accounts.priority'),
+                                defaultHint: t('accounts.priority_hint'),
+                            })}
                             className={cn(
                                 "px-2 py-0.5 rounded-md text-[10px] font-bold",
                                 isPedaling
@@ -638,13 +654,21 @@ function AccountRowContent({
                                         ? "bg-indigo-50 dark:bg-indigo-900/30 text-indigo-700 dark:text-indigo-300 border border-indigo-200/60 dark:border-indigo-800/50"
                                         : "bg-gray-100 dark:bg-base-300 text-gray-500 dark:text-gray-400"
                             )}
-                            title={formatAccountPriorityTooltip(account, {
-                                priority: t('accounts.priority'),
-                                defaultHint: t('accounts.priority_hint'),
-                            })}
-                        >
-                            {formatAccountPriorityBadge(account, t('accounts.priority'))}
-                        </span>
+                            onSave={async (v) => {
+                                await invoke('update_account_priority', { accountId: account.id, priority: v });
+                                await fetchAccountsForInline(true);
+                            }}
+                        />
+                        <InlineEditBadge
+                            label="权重"
+                            display={`权重: ${weightOf(accountLimits, account.id)}`}
+                            value={weightOf(accountLimits, account.id)}
+                            min={1}
+                            max={100}
+                            title="同优先级内被选中的相对概率，默认 1；比如 3 表示被选中的机会是权重 1 的号的 3 倍"
+                            className={cn("px-1.5 py-0.5 rounded-md text-[10px] font-bold", weightOf(accountLimits, account.id) !== 1 ? "bg-teal-50 text-teal-700 border border-teal-200/60 dark:bg-teal-900/30 dark:text-teal-300" : "bg-gray-100 dark:bg-base-300 text-gray-500 dark:text-gray-400")}
+                            onSave={(v) => updateAccountLimit(account.id, { weight: v === 1 ? 0 : v })}
+                        />
                         {/* 多标签平铺渲染 (最多显示 2 个，超出的显示 +N 徽章，点击直接编辑标签) */}
                         {tags.length > 0 && (
                             <>

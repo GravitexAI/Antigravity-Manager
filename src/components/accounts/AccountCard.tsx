@@ -1,6 +1,9 @@
 import { useMemo, useState } from 'react';
 import { motion } from 'framer-motion';
 import { RefreshCw, Lock, Ban, Diamond, Gem, Zap, Circle, Clock, Tag, Power, MoreHorizontal, BookCopy, Check, Trash2, X, Shield, Info, FlaskConical } from 'lucide-react';
+import InlineEditBadge from './InlineEditBadge';
+import { useAccountLimits, updateAccountLimit, weightOf } from '../../hooks/useAccountLimits';
+import { request as invoke } from '../../utils/request';
 import { Account, ActiveClientsStatus, getAccountTier, hasAccountFlagshipCapability, hasCustomModelPriorities } from '../../types/account';
 import { formatAccountPriorityBadge, formatAccountPriorityTooltip } from '../../utils/modelPriority';
 import { cn } from '../../utils/cn';
@@ -11,6 +14,7 @@ import { usePedalModeStore } from '../../stores/usePedalModeStore';
 import { GroupQuotaCard } from './GroupQuotaCard';
 import { EnterprisePoolUsageBar } from './EnterprisePoolUsage';
 import AccountModelTestDialog from './AccountModelTestDialog';
+import { useAccountHealth, testAccounts, timeAgo, disableCategory, DISABLE_CATEGORY_LABELS } from '../../hooks/useAccountHealth';
 import { getValidationBlockedStatusLabel } from './accountValidationStatus';
 import { showToast } from '../common/ToastContainer';
 import { exportAccounts, releaseAccountQoSJail } from '../../services/accountService';
@@ -58,6 +62,14 @@ function AccountCard({ account, selected, onSelect, isCurrent: propIsCurrent, ac
     // Modal states
     const [isActionsModalOpen, setIsActionsModalOpen] = useState(false);
     const [isModelTestOpen, setIsModelTestOpen] = useState(false); // [GravitexAI] 模型测试弹窗
+    // [GravitexAI] 行内改优先级 / 权重、测活结果、停用原因
+    const accountLimits = useAccountLimits();
+    const fetchAccountsForInline = useAccountStore((st) => st.fetchAccounts);
+    const health = useAccountHealth();
+    const healthRecord = health.records[account.id];
+    const healthTesting = health.testingAll || health.testing.has(account.id);
+    const disableCat = disableCategory(account);
+    const disableReason = account.proxy_disabled_reason || account.disabled_reason || '';
     const [actionsModalInitialView, setActionsModalInitialView] = useState<'menu' | 'tags'>('menu');
     const [isCopied, setIsCopied] = useState(false);
 
@@ -347,7 +359,17 @@ function AccountCard({ account, selected, onSelect, isCurrent: propIsCurrent, ac
                                 </span>
                             )}
                             {/* 优先级 */}
-                            <span
+                            {/* [GravitexAI] 优先级点一下直接改；旁边加权重 */}
+                            <InlineEditBadge
+                                label={t('accounts.priority')}
+                                display={formatAccountPriorityBadge(account, t('accounts.priority'))}
+                                value={account.priority ?? 50}
+                                min={1}
+                                max={99}
+                                title={formatAccountPriorityTooltip(account, {
+                                    priority: t('accounts.priority'),
+                                    defaultHint: t('accounts.priority_hint'),
+                                })}
                                 className={cn(
                                     "px-1.5 py-0.5 rounded-md text-[9px] font-bold",
                                     isPedaling
@@ -356,13 +378,21 @@ function AccountCard({ account, selected, onSelect, isCurrent: propIsCurrent, ac
                                             ? "bg-indigo-50 dark:bg-indigo-900/30 text-indigo-700 dark:text-indigo-300 border border-indigo-200/60 dark:border-indigo-800/50"
                                             : "bg-gray-100 dark:bg-white/10 text-gray-500 dark:text-gray-400"
                                 )}
-                                title={formatAccountPriorityTooltip(account, {
-                                    priority: t('accounts.priority'),
-                                    defaultHint: t('accounts.priority_hint'),
-                                })}
-                            >
-                                {formatAccountPriorityBadge(account, t('accounts.priority'))}
-                            </span>
+                                onSave={async (v) => {
+                                    await invoke('update_account_priority', { accountId: account.id, priority: v });
+                                    await fetchAccountsForInline(true);
+                                }}
+                            />
+                            <InlineEditBadge
+                                label="权重"
+                                display={`权重: ${weightOf(accountLimits, account.id)}`}
+                                value={weightOf(accountLimits, account.id)}
+                                min={1}
+                                max={100}
+                                title="同优先级内被选中的相对概率，默认 1；比如 3 表示被选中的机会是权重 1 的号的 3 倍"
+                                className={cn("px-1.5 py-0.5 rounded-md text-[10px] font-bold", weightOf(accountLimits, account.id) !== 1 ? "bg-teal-50 text-teal-700 border border-teal-200/60 dark:bg-teal-900/30 dark:text-teal-300" : "bg-gray-100 dark:bg-base-300 text-gray-500 dark:text-gray-400")}
+                                onSave={(v) => updateAccountLimit(account.id, { weight: v === 1 ? 0 : v })}
+                            />
                             {/* 多标签平铺渲染 (最多显示 2 个，超出的显示 +N 徽章，点击直接编辑标签) */}
                             {tags.length > 0 && (
                                 <>
@@ -501,6 +531,35 @@ function AccountCard({ account, selected, onSelect, isCurrent: propIsCurrent, ac
                         })()}
                     </div>
                 )}
+                {/* [GravitexAI] 停用原因 + 最近测活 */}
+                {disableCat !== 'normal' && disableReason && (
+                    <div
+                        className={cn(
+                            "mt-1 truncate text-[10px] leading-tight",
+                            disableCat === 'quota' ? "text-sky-600 dark:text-sky-400" : disableCat === 'manual' ? "text-gray-500" : "text-rose-600 dark:text-rose-400"
+                        )}
+                        title={disableReason}
+                    >
+                        [{DISABLE_CATEGORY_LABELS[disableCat]}] {disableReason}
+                    </div>
+                )}
+                <button
+                    type="button"
+                    onClick={(e) => { e.stopPropagation(); testAccounts([account.id]); }}
+                    disabled={healthTesting}
+                    className="mt-1 block text-left text-[10px] leading-tight hover:underline disabled:opacity-60"
+                    title={healthRecord ? `${healthRecord.model} · ${healthRecord.message}\n点击重新测活` : '还没测过，点击测活'}
+                >
+                    {healthTesting ? (
+                        <span className="text-gray-400">测活中…</span>
+                    ) : healthRecord ? (
+                        <span className={healthRecord.success ? "text-emerald-600 dark:text-emerald-400" : "text-rose-600 dark:text-rose-400"}>
+                            测活 {healthRecord.success ? '✓' : '✗'} {healthRecord.duration_ms != null ? `${(healthRecord.duration_ms / 1000).toFixed(1)}s` : (healthRecord.status ? `HTTP ${healthRecord.status}` : '失败')} · {timeAgo(healthRecord.tested_at)}
+                        </span>
+                    ) : (
+                        <span className="text-gray-400">未测活（点击测活）</span>
+                    )}
+                </button>
                 <EnterprisePoolUsageBar accountId={account.id} enabled={tier === 'enterprise'} projectId={account.token?.project_id ?? account.project_id} />
             </div>
 
