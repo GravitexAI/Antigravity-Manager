@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef, startTransition } from 'react';
 import OperatorRoleCard from '../components/settings/OperatorRoleCard';
+import AdminAccountCard from '../components/settings/AdminAccountCard';
 import { Save, Github, User, MessageCircle, ExternalLink, RefreshCw, Heart, Coffee, LayoutDashboard, Users, KeySquare, Network, Activity, BarChart3, Settings as SettingsIcon, Lock, CheckCircle2, Globe, Send, Copy, Check, ShieldAlert, Terminal, BellOff } from 'lucide-react';
 import { request as invoke } from '../utils/request';
 import { open } from '@tauri-apps/plugin-dialog';
@@ -1142,7 +1143,8 @@ function Settings() {
                     {/* 账号设置 */}
                     {activeTab === 'account' && (
                         <div className="space-y-4 animate-in fade-in duration-500">
-                            {/* [GravitexAI] 上号员登录 */}
+                            {/* [GravitexAI] 超管账号 + 上号员 */}
+                            <AdminAccountCard />
                             <OperatorRoleCard />
                             {/* 静默常驻模式 */}
                             <div className={`group bg-white dark:bg-base-100 rounded-xl p-5 border transition-all duration-300 shadow-sm ${formData.silent_mode ? 'border-amber-200 dark:border-amber-800/60' : 'border-gray-100 dark:border-base-200 hover:border-amber-200'}`}>

@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Lock, Key, Globe, AlertCircle, Loader2 } from 'lucide-react';
+import { Lock, Key, User, Globe, AlertCircle, Loader2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { isTauri } from '../../utils/env';
 
@@ -11,7 +11,9 @@ import { isTauri } from '../../utils/env';
 export const AdminAuthGuard: React.FC<{ children: React.ReactNode }> = ({ children }) => {
     const { t, i18n } = useTranslation();
     const [isAuthenticated, setIsAuthenticated] = useState(isTauri());
-    const [apiKey, setApiKey] = useState('');
+    // [GravitexAI] 账号密码登录
+    const [username, setUsername] = useState('');
+    const [password, setPassword] = useState('');
     const [rememberMe, setRememberMe] = useState(false);
     const [showLangMenu, setShowLangMenu] = useState(false);
     const [isLoading, setIsLoading] = useState(false);
@@ -26,7 +28,6 @@ export const AdminAuthGuard: React.FC<{ children: React.ReactNode }> = ({ childr
 
         if (sessionKey) {
             setIsAuthenticated(true);
-            setApiKey(sessionKey);
             if (savedKey) {
                 setRememberMe(true);
             }
@@ -34,7 +35,6 @@ export const AdminAuthGuard: React.FC<{ children: React.ReactNode }> = ({ childr
             // 从 localStorage 恢复到 sessionStorage
             sessionStorage.setItem('abv_admin_api_key', savedKey);
             setIsAuthenticated(true);
-            setApiKey(savedKey);
             setRememberMe(true);
         }
 
@@ -49,55 +49,34 @@ export const AdminAuthGuard: React.FC<{ children: React.ReactNode }> = ({ childr
         return () => window.removeEventListener('abv-unauthorized', handleUnauthorized);
     }, []);
 
+    // [GravitexAI] 账号 + 密码登录，换取会话令牌（不再用管理密码 / API Key 登录后台）
     const handleLogin = async (e: React.FormEvent) => {
         e.preventDefault();
-        const trimmedKey = apiKey.trim();
-        if (!trimmedKey) return;
+        if (!username.trim() || !password) return;
 
         setIsLoading(true);
         setError('');
 
         try {
-            // 先临时存储 key，用于验证请求
-            sessionStorage.setItem('abv_admin_api_key', trimmedKey);
-
-            // 调用一个需要认证的 API 来验证密码是否正确
-            const response = await fetch('/api/accounts', {
-                method: 'GET',
-                headers: {
-                    'Content-Type': 'application/json',
-                    'Authorization': `Bearer ${trimmedKey}`,
-                    'x-api-key': trimmedKey
-                }
+            const response = await fetch('/api/ui-login', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ username: username.trim(), password }),
             });
-
-            if (response.ok || response.status === 204) {
-                // 验证成功
+            const data = await response.json().catch(() => ({}));
+            if (response.ok && data.token) {
+                sessionStorage.setItem('abv_admin_api_key', data.token);
                 if (rememberMe) {
-                    localStorage.setItem('abv_admin_api_key', trimmedKey);
+                    localStorage.setItem('abv_admin_api_key', data.token);
                 } else {
                     localStorage.removeItem('abv_admin_api_key');
                 }
                 setIsAuthenticated(true);
                 window.location.reload();
-            } else if (response.status === 401) {
-                // 密码错误
-                sessionStorage.removeItem('abv_admin_api_key');
-                localStorage.removeItem('abv_admin_api_key');
-                setError(t('login.error_invalid_key'));
             } else {
-                // 其他错误，但可能密码是对的
-                if (rememberMe) {
-                    localStorage.setItem('abv_admin_api_key', trimmedKey);
-                } else {
-                    localStorage.removeItem('abv_admin_api_key');
-                }
-                setIsAuthenticated(true);
-                window.location.reload();
+                setError(data.error || '账号或密码错误');
             }
         } catch (err) {
-            // 网络错误等
-            sessionStorage.removeItem('abv_admin_api_key');
             setError(t('login.error_network'));
         } finally {
             setIsLoading(false);
@@ -164,18 +143,31 @@ export const AdminAuthGuard: React.FC<{ children: React.ReactNode }> = ({ childr
                         <Lock className="w-8 h-8 text-blue-500" />
                     </div>
                     <h2 className="text-2xl font-bold text-center text-slate-900 dark:text-slate-100 mb-2 font-display">{t('login.title')}</h2>
-                    <p className="text-center text-slate-500 dark:text-slate-400 mb-8 text-sm">{t('login.desc')}</p>
+                    <p className="text-center text-slate-500 dark:text-slate-400 mb-8 text-sm">请输入管理员或上号员的账号和密码</p>
 
                     <form onSubmit={handleLogin} className="space-y-6">
+                        <div className="relative">
+                            <User className="absolute left-4 top-1/2 -translate-y-1/2 w-5 h-5 text-slate-400" />
+                            <input
+                                type="text"
+                                autoComplete="username"
+                                placeholder="账号"
+                                className={`w-full pl-12 pr-4 py-4 bg-slate-50 dark:bg-base-200 border-2 rounded-2xl focus:ring-2 focus:ring-blue-500 transition-all outline-none text-slate-900 dark:text-white ${error ? 'border-red-400' : 'border-transparent'}`}
+                                value={username}
+                                onChange={(e) => { setUsername(e.target.value); setError(''); }}
+                                autoFocus
+                                disabled={isLoading}
+                            />
+                        </div>
                         <div className="relative">
                             <Key className="absolute left-4 top-1/2 -translate-y-1/2 w-5 h-5 text-slate-400" />
                             <input
                                 type="password"
-                                placeholder={t('login.placeholder')}
+                                autoComplete="current-password"
+                                placeholder="密码"
                                 className={`w-full pl-12 pr-4 py-4 bg-slate-50 dark:bg-base-200 border-2 rounded-2xl focus:ring-2 focus:ring-blue-500 transition-all outline-none text-slate-900 dark:text-white ${error ? 'border-red-400' : 'border-transparent'}`}
-                                value={apiKey}
-                                onChange={(e) => { setApiKey(e.target.value); setError(''); }}
-                                autoFocus
+                                value={password}
+                                onChange={(e) => { setPassword(e.target.value); setError(''); }}
                                 disabled={isLoading}
                             />
                         </div>
@@ -198,7 +190,7 @@ export const AdminAuthGuard: React.FC<{ children: React.ReactNode }> = ({ childr
                         </div>
                         <button
                             type="submit"
-                            disabled={isLoading || !apiKey.trim()}
+                            disabled={isLoading || !username.trim() || !password}
                             className="w-full py-4 bg-blue-500 hover:bg-blue-600 disabled:bg-blue-300 disabled:cursor-not-allowed text-white font-bold rounded-2xl shadow-lg shadow-blue-500/30 transition-all active:scale-[0.98] flex items-center justify-center gap-2"
                         >
                             {isLoading ? (
@@ -213,12 +205,8 @@ export const AdminAuthGuard: React.FC<{ children: React.ReactNode }> = ({ childr
                     </form>
 
                     <div className="mt-8 pt-6 border-t border-slate-50 dark:border-white/5 text-center">
-                        <p className="text-[10px] text-slate-400 leading-relaxed">
-                            {t('login.note')}
-                            <br />
-                            {t('login.lookup_hint')}
-                            <br />
-                            {t('login.config_hint')}
+                        <p className="text-[11px] text-slate-400 leading-relaxed">
+                            上号员账号由管理员在「设置 → 账号 → 上号员」里创建；忘记密码请联系管理员重置
                         </p>
                     </div>
                 </div>

@@ -253,7 +253,12 @@ export function MoreDropdown({
         onLanguageChange(langCode);
     };
 
-    const handleLogout = () => {
+    const handleLogout = async () => {
+        // [GravitexAI] 让服务端会话也失效
+        const token = sessionStorage.getItem('abv_admin_api_key') || localStorage.getItem('abv_admin_api_key');
+        if (token) {
+            await fetch('/api/ui-logout', { method: 'POST', headers: { Authorization: `Bearer ${token}` } }).catch(() => {});
+        }
         sessionStorage.removeItem('abv_admin_api_key');
         localStorage.removeItem('abv_admin_api_key');
         window.location.reload();

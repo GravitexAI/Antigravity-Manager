@@ -631,15 +631,19 @@ impl AxumServer {
         // [GravitexAI] 企业额度池用完的号到重置时间自动启用
         crate::proxy::upstream::business::install_pool_recovery(token_manager.clone());
         // [GravitexAI] 定时自动测活（失败自动停用、测通自动启用）
+        crate::proxy::ui_auth::init();
         crate::proxy::account_ops::install(token_manager.clone(), port);
         // [GravitexAI] MySQL 存储：其他机器改了账号时，本机调度器重新加载这个号
         if crate::modules::storage::mysql_enabled() {
             let tm = token_manager.clone();
             let rt = tokio::runtime::Handle::current();
             crate::modules::storage::on_remote_change(move |key| {
-                if key == "account_owners.json" {
-                    crate::proxy::operator_role::reload_owners();
-                    return;
+                match key {
+                    "account_owners.json" => return crate::proxy::operator_role::reload_owners(),
+                    "operator_auth.json" => return crate::proxy::operator_role::reload_operators(),
+                    "ui_sessions.json" => return crate::proxy::ui_auth::reload_sessions(),
+                    "admin_auth.json" => return crate::proxy::ui_auth::reload_admin(),
+                    _ => {}
                 }
                 let Some(id) = key
                     .strip_prefix("accounts/")
@@ -1119,6 +1123,9 @@ impl AxumServer {
             // [GravitexAI] 上号员角色
             .route("/whoami", get(crate::proxy::operator_role::admin_whoami))
             .route("/account-owners", get(crate::proxy::operator_role::admin_list_owners))
+            .route("/ui-login", post(crate::proxy::ui_auth::login))
+            .route("/ui-logout", post(crate::proxy::ui_auth::logout))
+            .route("/admin-password", post(crate::proxy::ui_auth::change_admin_password))
             .route("/batch-oauth/links", post(crate::proxy::batch_oauth::admin_create_links))
             .route("/batch-oauth/complete", post(crate::proxy::batch_oauth::admin_complete))
             .route(

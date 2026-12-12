@@ -39,7 +39,8 @@ pub mod video; // 视频处理模块
 pub mod zdr; // [GravitexAI] 按用户 Token 的 ZDR（零数据留存）
 pub mod account_ops; // [GravitexAI] 账号测活、自动停用/恢复、账号级限流
 pub mod batch_oauth; // [GravitexAI] 批量授权上号
-pub mod operator_role; // [GravitexAI] 上号员角色（单独密码 + 接口白名单）
+pub mod operator_role;
+pub mod ui_auth; // [GravitexAI] 后台账号登录（超管 + 上号员） // [GravitexAI] 上号员角色（单独密码 + 接口白名单）
 
 pub use cache_profile::{cache_profile, CacheProfile};
 pub use config::get_stream_timeout_config;

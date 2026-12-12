@@ -69,8 +69,8 @@ export default function OperatorRoleCard() {
                 </span>
             </div>
             <div className="mt-1 text-xs text-gray-500 leading-relaxed">
-                每个上号员一个名字和密码，在登录页输入自己的密码登录。只能看「账号管理」「Token 统计」，可以添加账号、导入凭证、设项目、测试、看用量；
-                不能改配置、看流量日志、导出凭证、删号、停用、改优先级。谁做了什么会记在服务日志里（带名字）。
+                每个上号员一个名字和密码，在登录页用「名字 + 密码」登录。只能看「账号管理」里自己上的号，可以批量授权上号、导入凭证、设项目、测试、看用量；
+                不能改配置、看流量日志、导出凭证、删号、停用、改优先级。停用、删除或改密码后这个人立即下线。
             </div>
 
             <div className="mt-3 flex flex-wrap items-center gap-2">

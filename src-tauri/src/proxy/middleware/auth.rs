@@ -198,6 +198,11 @@ async fn auth_middleware_internal(
         return Ok(next.run(request).await);
     }
 
+    // [GravitexAI] 后台账号登录接口本身免鉴权
+    if force_strict && method == axum::http::Method::POST && path == "/ui-login" {
+        return Ok(next.run(request).await);
+    }
+
     // 内部端点 (/internal/*) 保护：仅供本机内部进程调度（如配额轮询内部预热）。
     // 1. 本机直接 TCP 回环：免鉴权直接放行。
     // 2. 任何非回环来源：无论鉴权模式（即使 auth_mode=Off）或是否提供有效 API Key，一律直接拒绝 (403 Forbidden)。
@@ -268,6 +273,19 @@ async fn auth_middleware_internal(
         return Err(StatusCode::UNAUTHORIZED);
     }
 
+    // [GravitexAI] 后台账号登录：会话令牌优先；启用账号登录后，旧的管理密码 / API Key 不能再进后台
+    if force_strict && crate::proxy::ui_auth::enabled() {
+        if let Some(identity) = api_key.as_deref().and_then(crate::proxy::ui_auth::resolve) {
+            return Ok(match identity {
+                crate::proxy::ui_auth::Identity::Admin => next.run(request).await,
+                crate::proxy::ui_auth::Identity::Operator { id, name } => {
+                    crate::proxy::operator_role::handle_as(id, name, request, next).await
+                }
+            });
+        }
+        return Err(StatusCode::UNAUTHORIZED);
+    }
+
     // 认证逻辑
     let active_secret = if force_strict {
         match security.admin_password.as_deref() {
@@ -292,15 +310,6 @@ async fn auth_middleware_internal(
 
     if authorized {
         Ok(next.run(request).await)
-    } else if force_strict
-        && api_key
-            .as_deref()
-            .map(crate::proxy::operator_role::matches)
-            .unwrap_or(false)
-    {
-        // [GravitexAI] 上号员密码：只放行白名单接口
-        let key = api_key.as_deref().unwrap_or_default().to_string();
-        Ok(crate::proxy::operator_role::handle(&key, request, next).await)
     } else if !force_strict && api_key.is_some() {
         // 尝试验证 UserToken
         let token = api_key.as_deref().unwrap();

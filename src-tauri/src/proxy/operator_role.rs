@@ -56,6 +56,13 @@ fn load() -> OperatorAuth {
         .unwrap_or_default()
 }
 
+/// 其他机器改了上号员列表时重新读（MySQL 存储多机同步）
+pub fn reload_operators() {
+    if let Ok(mut a) = AUTH.write() {
+        *a = load();
+    }
+}
+
 fn persist(auth: &OperatorAuth) -> Result<(), String> {
     let path = file_path().ok_or("data dir unavailable")?;
     crate::modules::storage::write(&path, serde_json::to_string_pretty(auth).unwrap_or_default())
@@ -244,11 +251,31 @@ fn json_response(mut parts: axum::http::response::Parts, json: &serde_json::Valu
     Response::from_parts(parts, Body::from(json.to_string()))
 }
 
-/// 鉴权中间件确认是上号员密码后调用
-pub async fn handle(key: &str, request: Request, next: Next) -> Response {
-    let Some((op_id, name)) = find(key) else {
-        return StatusCode::UNAUTHORIZED.into_response();
-    };
+/// 账号登录：名字 + 密码，返回 (id, 名字)
+pub fn verify_login(name: &str, password: &str) -> Option<(String, String)> {
+    let h = hash(password);
+    let auth = AUTH.read().ok()?;
+    let mut hit = None;
+    for op in auth.operators.iter() {
+        if op.enabled && op.name == name && hash_eq(&h, &op.password_sha256) && hit.is_none() {
+            hit = Some((op.id.clone(), op.name.clone()));
+        }
+    }
+    hit
+}
+
+/// 启用中的上号员名字（会话校验用；停用/删除后返回 None）
+pub fn enabled_operator_name(id: &str) -> Option<String> {
+    AUTH.read()
+        .ok()?
+        .operators
+        .iter()
+        .find(|o| o.id == id && o.enabled)
+        .map(|o| o.name.clone())
+}
+
+/// 鉴权中间件确认是上号员（账号登录的会话）后调用
+pub async fn handle_as(op_id: String, name: String, request: Request, next: Next) -> Response {
     if let Ok(mut m) = LAST_SEEN.write() {
         m.insert(op_id.clone(), chrono::Utc::now().timestamp());
     }
@@ -472,8 +499,13 @@ pub async fn admin_list_owners() -> Response {
 }
 
 /// GET /api/whoami（管理员走到这里；上号员在 handle 里直接返回）
-pub async fn admin_whoami() -> impl IntoResponse {
-    Json(serde_json::json!({ "role": "admin" }))
+pub async fn admin_whoami(headers: axum::http::HeaderMap) -> impl IntoResponse {
+    let name = headers
+        .get(axum::http::header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+        .map(|v| v.trim().trim_start_matches("Bearer ").trim().to_string())
+        .and_then(|t| crate::proxy::ui_auth::session_name(&t));
+    Json(serde_json::json!({ "role": "admin", "name": name }))
 }
 
 fn bad_request(msg: &str) -> Response {
@@ -593,16 +625,20 @@ pub async fn admin_update(
     if let Some(n) = req.name.as_deref().map(str::trim).filter(|n| !n.is_empty()) {
         op.name = n.to_string();
     }
-    if let Some(h) = new_hash {
+    if let Some(h) = new_hash.clone() {
         op.password_sha256 = h;
     }
     if let Some(e) = req.enabled {
         op.enabled = e;
     }
+    let revoke = new_hash.is_some() || req.enabled == Some(false);
     if let Err(e) = persist(&next) {
         return bad_request(&format!("保存失败: {}", e));
     }
     *auth = next;
+    if revoke {
+        crate::proxy::ui_auth::revoke_operator(&id);
+    }
     Json(list_json(&auth)).into_response()
 }
 
@@ -617,6 +653,7 @@ pub async fn admin_delete(axum::extract::Path(id): axum::extract::Path<String>) 
         return bad_request(&format!("保存失败: {}", e));
     }
     *auth = next;
+    crate::proxy::ui_auth::revoke_operator(&id);
     Json(list_json(&auth)).into_response()
 }
 
@@ -643,6 +680,7 @@ mod tests {
         assert!(!allowed(&Method::POST, "/accounts/abc/priority"));
         assert!(!allowed(&Method::POST, "/accounts/oauth/client"));
         assert!(!allowed(&Method::POST, "/operators"));
+        assert!(!allowed(&Method::POST, "/admin-password"));
         assert!(!allowed(&Method::GET, "/operators"));
     }
 
