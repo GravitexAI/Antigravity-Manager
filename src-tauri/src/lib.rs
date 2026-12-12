@@ -599,7 +599,11 @@ pub fn run() {
     // Tune Linux glibc allocator before spawning Tokio worker threads (Issue #4054)
     modules::memory_stats::configure_process_allocator();
 
-    // [GravitexAI] MySQL 存储：配了 AGM_MYSQL_URL 才启用，必须在任何配置/账号读取之前初始化；
+    // [GravitexAI] 和 gravitex Go 一样：程序同目录（以及当前目录）的 .env 自动加载，
+    // 已经在环境里的变量不会被覆盖
+    modules::dotenv::load_beside_executable();
+
+    // [GravitexAI] MySQL 存储：配了 SQL_DSN / AGM_MYSQL_URL 才启用，必须在任何配置/账号读取之前初始化；
     // 配了却连不上就直接退出，避免一部分数据写本地、一部分写库造成分叉
     match modules::storage::init_from_env() {
         Ok(()) if modules::storage::mysql_enabled() => {

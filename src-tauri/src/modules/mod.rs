@@ -7,6 +7,7 @@ pub mod cli_handler;
 pub mod cloudflared;
 pub mod config;
 pub mod db;
+pub mod dotenv; // [GravitexAI] 启动时加载程序同目录 .env
 pub mod device;
 pub mod hub_version;
 pub mod i18n;

@@ -1,4 +1,4 @@
-//! [GravitexAI] 数据存储层：配了 `AGM_MYSQL_URL` 时，账号、配置和二开数据文件改存 MySQL；
+//! [GravitexAI] 数据存储层：配了 `SQL_DSN`（与 gravitex Go 同格式，也兼容 `AGM_MYSQL_URL`）时，账号、配置和二开数据文件改存 MySQL；
 //! 没配时完全照旧读写本地文件（桌面版、本地开发不受影响）。
 //!
 //! 做法是"按路径拦截"：数据目录下被托管的文件（账号 json、账号索引、gui_config.json、
@@ -258,20 +258,27 @@ pub fn list_json_files<P: AsRef<Path>>(dir: P) -> io::Result<Vec<PathBuf>> {
 // 初始化
 // ---------------------------------------------------------------------------
 
-/// 启动时调用一次。没配 `AGM_MYSQL_URL` 时保持本地文件模式。
+/// 启动时调用一次。没配 `SQL_DSN` / `AGM_MYSQL_URL` 时保持本地文件模式。
 /// 配了但连不上或缺少 `AGM_STORAGE_KEY` 时返回错误，调用方应终止启动（避免两套数据分叉）。
 pub fn init_from_env() -> Result<(), String> {
+    let dsn = std::env::var("SQL_DSN").unwrap_or_default();
     let url = std::env::var("AGM_MYSQL_URL").unwrap_or_default();
-    if url.trim().is_empty() {
+    let opts = if !dsn.trim().is_empty() {
+        parse_go_dsn(dsn.trim())?
+    } else if !url.trim().is_empty() {
+        mysql::OptsBuilder::from_opts(
+            mysql::Opts::from_url(url.trim()).map_err(|e| format!("invalid AGM_MYSQL_URL: {}", e))?,
+        )
+    } else {
         let _ = STORE.set(None);
         return Ok(());
-    }
+    };
     let secret = std::env::var("AGM_STORAGE_KEY").unwrap_or_default();
     if secret.trim().len() < 16 {
-        return Err("AGM_MYSQL_URL is set but AGM_STORAGE_KEY is missing or shorter than 16 chars".into());
+        return Err("SQL_DSN is set but AGM_STORAGE_KEY is missing or shorter than 16 chars".into());
     }
     let data_dir = crate::modules::account::get_data_dir()?;
-    let store = MysqlStore::connect(url.trim(), secret.trim(), data_dir)?;
+    let store = MysqlStore::connect(opts, secret.trim(), data_dir)?;
     let store = Arc::new(store);
     store.ensure_schema()?;
     store.import_from_disk_if_empty()?;
@@ -310,9 +317,8 @@ fn spawn_sync_loop(store: Arc<MysqlStore>) {
 }
 
 impl MysqlStore {
-    fn connect(url: &str, secret: &str, data_dir: PathBuf) -> Result<Self, String> {
-        let opts = mysql::Opts::from_url(url).map_err(|e| format!("invalid AGM_MYSQL_URL: {}", e))?;
-        let builder = mysql::OptsBuilder::from_opts(opts)
+    fn connect(opts: mysql::OptsBuilder, secret: &str, data_dir: PathBuf) -> Result<Self, String> {
+        let builder = opts
             .tcp_connect_timeout(Some(Duration::from_secs(5)))
             .read_timeout(Some(Duration::from_secs(10)))
             .write_timeout(Some(Duration::from_secs(10)));
@@ -623,9 +629,44 @@ fn decode(cipher: &Aes256Gcm, key: &str, stored: &str) -> String {
         serde_json::to_string_pretty(&v).unwrap_or_else(|_| stored.to_string())
 }
 
+/// 解析 gravitex Go 同款 DSN：`user:pass@tcp(host:port)/db?参数`（密码里可以带 `@`）
+fn parse_go_dsn(dsn: &str) -> Result<mysql::OptsBuilder, String> {
+    let err = || format!("invalid SQL_DSN, expected user:pass@tcp(host:port)/db");
+    let (cred, rest) = dsn.rsplit_once("@tcp(").ok_or_else(err)?;
+    let (addr, rest) = rest.split_once(')').ok_or_else(err)?;
+    let db = rest
+        .trim_start_matches('/')
+        .split('?')
+        .next()
+        .unwrap_or_default();
+    let (user, pass) = cred.split_once(':').unwrap_or((cred, ""));
+    let (host, port) = addr.rsplit_once(':').unwrap_or((addr, "3306"));
+    let port: u16 = port.parse().map_err(|_| err())?;
+    if user.is_empty() || host.is_empty() || db.is_empty() {
+        return Err(err());
+    }
+    Ok(mysql::OptsBuilder::new()
+        .user(Some(user))
+        .pass(Some(pass))
+        .ip_or_hostname(Some(host))
+        .tcp_port(port)
+        .db_name(Some(db)))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn go_dsn_parsing() {
+        let o: mysql::Opts = parse_go_dsn("root:Pa@ss@tcp(rm-x.mysql.rds.aliyuncs.com:3306)/gravitex_anti?charset=utf8mb4&parseTime=true").unwrap().into();
+        assert_eq!(o.get_user(), Some("root"));
+        assert_eq!(o.get_pass(), Some("Pa@ss"));
+        assert_eq!(o.get_ip_or_hostname(), "rm-x.mysql.rds.aliyuncs.com");
+        assert_eq!(o.get_tcp_port(), 3306);
+        assert_eq!(o.get_db_name(), Some("gravitex_anti"));
+        assert!(parse_go_dsn("nonsense").is_err());
+    }
 
     #[test]
     fn managed_paths() {
