@@ -5,14 +5,16 @@ import { request as invoke } from '../utils/request';
 export type Role = 'admin' | 'operator';
 
 let role: Role | null = null;
+let operatorName = '';
 let pending: Promise<void> | null = null;
 const listeners = new Set<(r: Role | null) => void>();
 
 function loadRole() {
     if (!pending) {
-        pending = invoke<{ role: Role }>('get_whoami')
+        pending = invoke<{ role: Role; name?: string }>('get_whoami')
             .then(res => {
                 role = res?.role === 'operator' ? 'operator' : 'admin';
+                operatorName = res?.name || '';
             })
             .catch(() => {
                 // 老后端没有 whoami 接口时按管理员处理
@@ -41,6 +43,11 @@ export function useRole(): Role | null {
 
 export function useIsOperator(): boolean {
     return useRole() === 'operator';
+}
+
+/** 上号员名字（管理员为空） */
+export function getOperatorName(): string {
+    return operatorName;
 }
 
 /** 上号员能进的页面 */

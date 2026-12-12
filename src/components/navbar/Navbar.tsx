@@ -8,7 +8,7 @@ import { NavSettings } from './NavSettings';
 import type { NavItem } from './constants';
 import { useEffect } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
-import { useIsOperator, OPERATOR_PATHS } from '../../hooks/useRole';
+import { useIsOperator, OPERATOR_PATHS, getOperatorName } from '../../hooks/useRole';
 
 /**
  * Navbar 主组件
@@ -123,6 +123,12 @@ function Navbar() {
                         <NavMenu navItems={navItems} />
                     </div>
 
+                    {/* [GravitexAI] 上号员显示自己的名字 */}
+                    {isOperator && (
+                        <span className="mr-2 px-2 py-1 rounded-full text-xs bg-violet-50 text-violet-700 border border-violet-200/60 whitespace-nowrap">
+                            上号员：{getOperatorName() || '—'}
+                        </span>
+                    )}
                     {/* 设置按钮 - 自己处理响应式 */}
                     <NavSettings
                         theme={(config?.theme as 'light' | 'dark') || 'light'}

@@ -1094,8 +1094,12 @@ impl AxumServer {
             // [GravitexAI] 上号员角色
             .route("/whoami", get(crate::proxy::operator_role::admin_whoami))
             .route(
-                "/operator-role",
-                get(crate::proxy::operator_role::admin_get).post(crate::proxy::operator_role::admin_set),
+                "/operators",
+                get(crate::proxy::operator_role::admin_list).post(crate::proxy::operator_role::admin_create),
+            )
+            .route(
+                "/operators/:id",
+                post(crate::proxy::operator_role::admin_update).delete(crate::proxy::operator_role::admin_delete),
             )
             .route(
                 "/business-projects/:project/limit",
