@@ -122,6 +122,7 @@ dependencies = [
  "pin-project",
  "plist",
  "rand 0.8.5",
+ "redis",
  "regex",
  "reqwest 0.12.28",
  "reqwest 0.13.2",
@@ -4113,6 +4114,22 @@ checksum = "22e18b0f0062d30d4230b2e85ff77fdfe4326feb054b9783a3460d8435c8ab91"
 dependencies = [
  "crossbeam-deque",
  "crossbeam-utils",
+]
+
+[[package]]
+name = "redis"
+version = "0.27.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "09d8f99a4090c89cc489a94833c901ead69bfbf3877b4867d5482e321ee875bc"
+dependencies = [
+ "arc-swap",
+ "combine",
+ "itertools",
+ "itoa",
+ "num-bigint",
+ "percent-encoding",
+ "ryu",
+ "url",
 ]
 
 [[package]]

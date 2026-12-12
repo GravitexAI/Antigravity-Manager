@@ -50,6 +50,8 @@ const MANAGED_DOCS: &[&str] = &[
 const SECRET_TOKEN_FIELDS: &[&str] = &["refresh_token", "access_token", "id_token"];
 const ENC_PREFIX: &str = "agm1:";
 const SYNC_INTERVAL: Duration = Duration::from_secs(3);
+/// Redis 频道：有机器改了托管文件（消息内容是发出方的机器标识）
+const CHANGE_CHANNEL: &str = "storage-changed";
 
 #[derive(Clone)]
 struct Entry {
@@ -299,6 +301,19 @@ pub fn init_from_env() -> Result<(), String> {
     Ok(())
 }
 
+/// Redis 可用时订阅变更通知：别的机器一改，本机立刻拉取（轮询仍保留兜底）
+pub fn enable_redis_notify() {
+    let Some(s) = store().cloned() else { return };
+    if !crate::modules::redis_store::enabled() {
+        return;
+    }
+    crate::modules::redis_store::subscribe(CHANGE_CHANNEL, move |_from| {
+        if let Err(e) = s.pull_changes() {
+            tracing::warn!("[Storage] pull changes on notify failed: {}", e);
+        }
+    });
+}
+
 fn spawn_sync_loop(store: Arc<MysqlStore>) {
     std::thread::Builder::new()
         .name("agm-storage-sync".into())
@@ -459,6 +474,7 @@ impl MysqlStore {
                 updated_ms,
             },
         );
+        crate::modules::redis_store::publish(CHANGE_CHANNEL, crate::modules::redis_store::node_id());
         Ok(())
     }
 
@@ -477,11 +493,15 @@ impl MysqlStore {
         .map_err(other_err)?;
         tx.commit().map_err(other_err)?;
         self.cache.remove(key);
+        crate::modules::redis_store::publish(CHANGE_CHANNEL, crate::modules::redis_store::node_id());
         Ok(())
     }
 
     /// 拉取其他机器的修改（自己的修改也会拉到，内容相同，无副作用）
     fn pull_changes(&self) -> Result<(), String> {
+        // 轮询线程和 Redis 通知线程可能同时触发，串行执行
+        static PULL_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let _guard = PULL_LOCK.lock().map_err(|e| e.to_string())?;
         let since = self.last_change_id.load(Ordering::SeqCst);
         let mut c = self.conn().map_err(|e| e.to_string())?;
         let changes: Vec<(u64, String)> = c

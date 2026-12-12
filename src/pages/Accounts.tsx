@@ -792,12 +792,45 @@ function Accounts() {
     }
   };
 
+  // [GravitexAI] CSV 导入：表头 email,refresh_token,project_id（表头可省略，# 开头为注释行）
+  const parseImportCsv = (content: string): ImportAccountEntry[] => {
+    const results: ImportAccountEntry[] = [];
+    for (const rawLine of content.replace(/^\uFEFF/, '').split(/\r?\n/)) {
+      const line = rawLine.trim();
+      if (!line || line.startsWith('#')) continue;
+      const cols = line.split(/[,\t]/).map((c) => c.trim().replace(/^"|"$/g, ''));
+      const tokenIdx = cols.findIndex((c) => c.startsWith('1//'));
+      if (tokenIdx < 0) continue; // 表头或无效行
+      const email = cols.find((c, i) => i !== tokenIdx && c.includes('@')) || '';
+      const projectId = cols.find((c, i) => i !== tokenIdx && c && !c.includes('@')) || '';
+      results.push(projectId ? { email, refresh_token: cols[tokenIdx], project_id: projectId } : { email, refresh_token: cols[tokenIdx] });
+    }
+    return results;
+  };
+
+  // [GravitexAI] 下载导入模板（CSV，可直接用 Excel 打开填写）
+  const handleDownloadImportTemplate = () => {
+    const csv = [
+      '# 每行一个号：邮箱,凭证(refresh_token,以 1// 开头),企业项目ID（可不填，同组织已上过号会自动匹配）',
+      '# 以 # 开头的行会被忽略；用 Excel 编辑后请另存为 CSV（UTF-8）',
+      'email,refresh_token,project_id',
+      'example1@gmail.com,1//0gXXXXXXXXXXXXXXXXXXXX,your-project-id',
+      'example2@gmail.com,1//0gYYYYYYYYYYYYYYYYYYYY,',
+    ].join('\r\n');
+    const blob = new Blob(['\uFEFF' + csv], { type: 'text/csv;charset=utf-8' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = '上号导入模板.csv';
+    a.click();
+    URL.revokeObjectURL(a.href);
+  };
+
   const parseImportEntries = (content: string): ImportAccountEntry[] => {
     let raw: any;
     try {
       raw = JSON.parse(content);
     } catch {
-      return [];
+      return parseImportCsv(content);
     }
 
     const list: any[] = [];
@@ -1035,7 +1068,7 @@ function Accounts() {
       <input
         ref={fileInputRef}
         type="file"
-        accept=".json,application/json"
+        accept=".json,application/json,.csv,text/csv"
         style={{ display: "none" }}
         onChange={handleFileChange}
       />
@@ -1456,6 +1489,14 @@ function Accounts() {
 
           <div className="w-px h-4 bg-gray-200 dark:bg-gray-700 self-center mx-0.5 shrink-0"></div>
 
+          {/* [GravitexAI] 导入模板 */}
+          <button
+            className="px-2.5 py-2 bg-white dark:bg-base-100 border border-gray-200 dark:border-base-300 text-gray-700 dark:text-gray-200 text-xs font-medium rounded-lg hover:bg-gray-50 dark:hover:bg-base-200 transition-colors shadow-2xs whitespace-nowrap"
+            onClick={handleDownloadImportTemplate}
+            title="下载导入模板（CSV，Excel 可直接打开）；导入支持 CSV 和 JSON"
+          >
+            下载模板
+          </button>
           <button
             className="px-2.5 py-2 bg-white dark:bg-base-100 border border-gray-200 dark:border-base-300 text-gray-700 dark:text-gray-200 text-xs font-medium rounded-lg hover:bg-gray-50 dark:hover:bg-base-200 transition-colors flex items-center gap-1.5 shadow-2xs"
             onClick={handleImportJson}

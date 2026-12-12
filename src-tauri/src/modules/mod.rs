@@ -27,6 +27,7 @@ pub mod scheduler;
 pub mod security_db;
 pub mod startup_quiet;
 pub mod startup_refresh;
+pub mod redis_store; // [GravitexAI] Redis（配 REDIS_CONN_STRING 时启用）
 pub mod storage; // [GravitexAI] MySQL 存储层（配 AGM_MYSQL_URL 时启用）
 pub mod token_stats;
 pub mod tray;

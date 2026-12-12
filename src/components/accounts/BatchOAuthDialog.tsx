@@ -8,7 +8,7 @@ import { showToast } from '../common/ToastContainer';
 import { copyToClipboard } from '../../utils/clipboard';
 
 interface LinkItem { state: string; url: string }
-interface ResultItem { index: number; ok: boolean; email?: string | null; error?: string | null }
+interface ResultItem { index: number; ok: boolean; email?: string | null; error?: string | null; note?: string | null }
 interface CompleteResult {
     ok: number;
     failed: number;
@@ -183,7 +183,7 @@ export default function BatchOAuthDialog({ onClose, onDone }: { onClose: () => v
                                     <div key={it.index} className="flex items-start gap-2 px-3 py-1.5">
                                         <span className="w-10 text-gray-400">第 {it.index} 行</span>
                                         {it.ok
-                                            ? <span className="text-emerald-600">✓ {it.email}</span>
+                                            ? <span className="text-emerald-600">✓ {it.email}{it.note && <span className="ml-2 text-amber-600">（{it.note}）</span>}</span>
                                             : <span className="text-rose-600">✗ {it.error}</span>}
                                     </div>
                                 ))}

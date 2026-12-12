@@ -615,6 +615,9 @@ pub fn run() {
             std::process::exit(1);
         }
     }
+    // [GravitexAI] Redis（可选）：连上后用于多机即时通知
+    modules::redis_store::init_from_env();
+    modules::storage::enable_redis_notify();
 
     // Record main thread ID on Linux for display disconnection guard
     #[cfg(target_os = "linux")]

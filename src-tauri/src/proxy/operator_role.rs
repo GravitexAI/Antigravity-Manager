@@ -336,16 +336,51 @@ pub async fn handle_as(op_id: String, name: String, request: Request, next: Next
         request = rebuild(parts, &json);
     }
 
-    // 新增账号：前后比对，新出现的号记到这个上号员名下
+    // 新增 / 重新授权账号：前后比对（新出现的号，或凭证被更新的号）
+    // - 新号、没有归属的号（管理员自己上的）→ 记到这个上号员名下
+    // - 已经属于别的上号员 → 归属不变（凭证已按邮箱原地更新），结果里提示
     if adds_accounts(&method, &p) {
         let _guard = ADD_LOCK.lock().await;
-        let before = current_account_ids();
+        let before = account_token_snapshot();
         let response = next.run(request).await;
-        let after = current_account_ids();
-        let added: Vec<String> = after.difference(&before).cloned().collect();
-        if !added.is_empty() {
-            record_owner(&added, &op_id, &name);
-            tracing::info!("[OperatorRole] operator={} added {} account(s)", name, added.len());
+        let after = account_token_snapshot();
+        let touched: Vec<String> = after
+            .iter()
+            .filter(|(id, (_, tok))| before.get(*id).map_or(true, |(_, old)| old != tok))
+            .map(|(id, _)| id.clone())
+            .collect();
+        let mut mine = Vec::new();
+        let mut taken: Vec<(String, String)> = Vec::new(); // (邮箱, 原上号员)
+        for id in &touched {
+            match owner_of(id) {
+                Some(o) if o.operator_id != op_id => {
+                    taken.push((after.get(id).map(|(e, _)| e.clone()).unwrap_or_default(), o.operator_name))
+                }
+                _ => mine.push(id.clone()),
+            }
+        }
+        if !mine.is_empty() {
+            record_owner(&mine, &op_id, &name);
+            tracing::info!("[OperatorRole] operator={} owns {} added/re-authorized account(s)", name, mine.len());
+        }
+        if !taken.is_empty() {
+            tracing::warn!("[OperatorRole] operator={} re-authorized {} account(s) owned by others", name, taken.len());
+        }
+        // 批量授权的结果里标出"属于别的上号员"的行
+        if p == "/batch-oauth/complete" && !taken.is_empty() && response.status().is_success() {
+            let (parts, mut json) = match response_json(response).await {
+                Ok(v) => v,
+                Err(r) => return r,
+            };
+            if let Some(items) = json.get_mut("items").and_then(|v| v.as_array_mut()) {
+                for it in items.iter_mut() {
+                    let email = it.get("email").and_then(|v| v.as_str()).unwrap_or_default().to_string();
+                    if let Some((_, owner)) = taken.iter().find(|(e, _)| !e.is_empty() && *e == email) {
+                        it["note"] = serde_json::json!(format!("这个号已由上号员「{}」上过，凭证已更新，仍归对方", owner));
+                    }
+                }
+            }
+            return json_response(parts, &json);
         }
         return response;
     }
@@ -486,10 +521,22 @@ fn owned_ids(op_id: &str) -> std::collections::HashSet<String> {
         .unwrap_or_default()
 }
 
-fn current_account_ids() -> std::collections::HashSet<String> {
-    crate::modules::account::load_account_index()
+/// 账号 ID → (邮箱, refresh_token)，用来判断这次请求新增或更新了哪些号
+fn account_token_snapshot() -> std::collections::HashMap<String, (String, String)> {
+    let ids: Vec<String> = crate::modules::account::load_account_index()
         .map(|idx| idx.accounts.into_iter().map(|a| a.id).collect())
-        .unwrap_or_default()
+        .unwrap_or_default();
+    ids.into_iter()
+        .filter_map(|id| {
+            crate::modules::account::load_account(&id)
+                .ok()
+                .map(|a| (id, (a.email.clone(), a.token.refresh_token.clone())))
+        })
+        .collect()
+}
+
+fn owner_of(account_id: &str) -> Option<AccountOwner> {
+    OWNERS.read().ok()?.get(account_id).cloned()
 }
 
 /// GET /api/account-owners（仅管理员）：账号 ID → 上号员

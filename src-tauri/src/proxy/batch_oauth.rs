@@ -119,6 +119,12 @@ pub async fn admin_complete(State(state): State<AppState>, Json(req): Json<Compl
     }
     prune();
 
+    // 提交前已有的邮箱：结果里标"已存在，已更新凭证"（同一个邮箱只会有一个号，按邮箱原地更新）
+    let existing: std::collections::HashSet<String> = crate::modules::account::list_accounts()
+        .unwrap_or_default()
+        .into_iter()
+        .map(|a| a.email.trim().to_lowercase())
+        .collect();
     let account_service = state.account_service.clone();
     let results: Vec<(usize, Result<crate::models::Account, String>)> =
         futures::stream::iter(inputs.into_iter().enumerate())
@@ -178,7 +184,13 @@ pub async fn admin_complete(State(state): State<AppState>, Json(req): Json<Compl
     let items: Vec<serde_json::Value> = sorted
         .iter()
         .map(|(i, r)| match r {
-            Ok(a) => item(*i + 1, true, Some(&a.email), None),
+            Ok(a) => {
+                let mut v = item(*i + 1, true, Some(&a.email), None);
+                if existing.contains(&a.email.trim().to_lowercase()) {
+                    v["note"] = serde_json::json!("这个号之前上过，已更新凭证（不会重复添加）");
+                }
+                v
+            }
             Err(e) => item(*i + 1, false, None, Some(e.clone())),
         })
         .collect();
