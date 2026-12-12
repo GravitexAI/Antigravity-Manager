@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { RefreshCw } from 'lucide-react';
 import { getEnterprisePoolUsage, setEnterprisePoolLimit, type EnterprisePoolUsage } from '../../services/accountService';
 
 interface EnterprisePoolUsageProps {
@@ -27,6 +28,8 @@ export function EnterprisePoolUsageBar({ accountId, enabled, projectId }: Enterp
     const [usage, setUsage] = useState<EnterprisePoolUsage | null>(null);
     const [error, setError] = useState('');
     const [reloadTick, setReloadTick] = useState(0);
+    const [refreshing, setRefreshing] = useState(false);
+    const [hint, setHint] = useState('');
     // 失败画面写在用量前面。换账号或重新打开时要先清掉，否则后面的成功结果出不来。
     const requestKey = `${accountId}:${enabled ? '1' : '0'}`;
     const [seenKey, setSeenKey] = useState(requestKey);
@@ -39,11 +42,18 @@ export function EnterprisePoolUsageBar({ accountId, enabled, projectId }: Enterp
     useEffect(() => {
         if (!enabled) return;
         let cancelled = false;
-        getEnterprisePoolUsage(accountId)
+        getEnterprisePoolUsage(accountId, reloadTick > 0)
             .then((data) => {
                 if (cancelled) return;
                 setError('');
                 setUsage(data);
+                // [GravitexAI] 手动刷新后本周还没有用量，提示先测一下
+                setHint(reloadTick > 0 && data.used_usd === 0 && data.window_end === 0
+                    ? '本周还没用过，Google 没有用量数据。先点「测试」调一次模型，1～2 分钟后再刷新'
+                    : '');
+            })
+            .finally(() => {
+                if (!cancelled) setRefreshing(false);
             })
             .catch((err: unknown) => {
                 if (cancelled) return;
@@ -54,6 +64,12 @@ export function EnterprisePoolUsageBar({ accountId, enabled, projectId }: Enterp
             cancelled = true;
         };
     }, [accountId, enabled, reloadTick]);
+
+    const refresh = (e: React.MouseEvent) => {
+        e.stopPropagation();
+        setRefreshing(true);
+        setReloadTick(t => t + 1);
+    };
 
     // [GravitexAI] Google 监控的上限只在快用完时才更新，组织加席位后要手填（Plus 每席位 37.5 美元/周）
     const editLimit = async (e: React.MouseEvent) => {
@@ -79,6 +95,7 @@ export function EnterprisePoolUsageBar({ accountId, enabled, projectId }: Enterp
         return (
             <div className="mt-1 rounded-md border border-amber-200/80 bg-amber-50/70 px-2 py-1 text-[10px] text-amber-700 dark:border-amber-900/40 dark:bg-amber-950/30 dark:text-amber-300">
                 企业周用量读取失败
+                <button type="button" onClick={refresh} className="ml-2 underline">重试</button>
             </div>
         );
     }
@@ -106,10 +123,10 @@ export function EnterprisePoolUsageBar({ accountId, enabled, projectId }: Enterp
                 <span className="font-semibold">企业周用量</span>
                 {usage.limit_usd > 0 ? (
                     <>
-                        <span className="font-mono tabular-nums">
-                            已用 {money(usage.used_usd)} / {money(usage.limit_usd)} 美元
+                        <span className="font-mono font-semibold tabular-nums">
+                            可用 {money(usage.remaining_usd)} / 总额 {money(usage.limit_usd)} 美元
                         </span>
-                        <span className="font-mono font-semibold tabular-nums">剩余 {usage.remaining_percent}%</span>
+                        <span className="font-mono tabular-nums">已用 {money(usage.used_usd)}（剩 {usage.remaining_percent}%）</span>
                     </>
                 ) : (
                     <span className="font-mono tabular-nums">
@@ -129,12 +146,25 @@ export function EnterprisePoolUsageBar({ accountId, enabled, projectId }: Enterp
                 {usage.used_usd === 0 && usage.window_end === 0 && (
                     <span className="text-sky-700/80 dark:text-sky-200/80">本周还没有用量</span>
                 )}
+                <button
+                    type="button"
+                    onClick={refresh}
+                    disabled={refreshing}
+                    className="inline-flex items-center gap-0.5 text-sky-700 hover:text-sky-900 disabled:opacity-50 dark:text-sky-300"
+                    title="重新向 Google 读取（不走缓存），监控数据大约 1 分钟更新一次"
+                >
+                    <RefreshCw className={`h-2.5 w-2.5 ${refreshing ? 'animate-spin' : ''}`} />
+                    刷新
+                </button>
                 {usage.window_end > 0 && (
                     <span className="text-sky-700/80 dark:text-sky-200/80">
                         {formatReset(usage.window_end)} 重置
                     </span>
                 )}
             </div>
+            {hint && (
+                <div className="relative mt-1 text-[10px] text-amber-700 dark:text-amber-300">{hint}</div>
+            )}
         </div>
     );
 }

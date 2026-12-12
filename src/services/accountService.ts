@@ -352,8 +352,9 @@ export async function setEnterprisePoolLimit(project: string, limitUsd: number |
 }
 
 // [GravitexAI] 企业项目共用的 Antigravity 周用量，来自监控接口
-export async function getEnterprisePoolUsage(accountId: string): Promise<EnterprisePoolUsage> {
-    return await invoke('get_enterprise_pool_usage', { accountId });
+export async function getEnterprisePoolUsage(accountId: string, refresh = false): Promise<EnterprisePoolUsage> {
+    // [GravitexAI] refresh=1 跳过 60 秒缓存
+    return await invoke('get_enterprise_pool_usage', refresh ? { accountId, refresh: 1 } : { accountId });
 }
 
 // 解除 403 模型冻结

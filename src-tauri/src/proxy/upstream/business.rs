@@ -630,17 +630,40 @@ fn window_start_of(body: &Value) -> i64 {
 }
 
 /// 把监控接口的用量、上限两条序列合成美元和剩余比例。
-pub fn pooled_usage_from_series(usage: &Value, limit: &Value) -> Option<PooledUsage> {
+pub fn pooled_usage_from_series(usage: &Value, limit: &Value, now: i64) -> Option<PooledUsage> {
     let limit_units = gauge_units(limit)?;
     if limit_units <= 0 {
         return None;
     }
     Some(pooled_usage_from_units(
-        gauge_units(usage)?,
+        summed_usage_units(usage, now)?,
         window_start_of(usage),
         Some(limit_units),
         "monitoring",
     ))
+}
+
+/// [GravitexAI] 本周已用量 = 所有还在 7 天窗口内的序列最新值之和。
+/// Google 把一周的用量拆成很多条序列（window_start_time 不同），控制台显示的是总和；
+/// 12-12 实测最大一条 93,255,020，其余 20 条合计约 42 万，加起来正好是控制台的 187.35 美元。
+fn summed_usage_units(body: &Value, now: i64) -> Option<i64> {
+    let series = body.get("timeSeries")?.as_array()?;
+    let mut total = 0i64;
+    let mut found = false;
+    for item in series {
+        let start = item
+            .pointer("/metric/labels/window_start_time")
+            .and_then(|v| v.as_str())
+            .and_then(|s| s.parse::<i64>().ok());
+        if start.is_some_and(|start| start + 7 * 24 * 3600 <= now) {
+            continue;
+        }
+        if let Some(units) = point_units(item) {
+            total += units;
+            found = true;
+        }
+    }
+    found.then_some(total)
 }
 
 /// 按数值组装。limit 为 None 时只报已用量（上限未知）。
@@ -905,7 +928,7 @@ async fn load_pooled_usage(account_id: &str, route: &BusinessRoute) -> Result<Po
         account_id,
     )
     .await?;
-    if gauge_units(&usage).is_none() {
+    if summed_usage_units(&usage, chrono::Utc::now().timestamp()).is_none() {
         usage = query_time_series(
             &token,
             &route.project,
@@ -931,12 +954,12 @@ async fn load_pooled_usage(account_id: &str, route: &BusinessRoute) -> Result<Po
         }
     };
     let now = chrono::Utc::now().timestamp();
-    let window_start = window_start_of(&usage);
-    // 上一周的旧序列不算本周用量
-    let (used_units, window_start) = match gauge_units(&usage) {
-        Some(units) if window_start == 0 || window_start + week > now => (units, window_start),
-        _ => (0, 0),
+    // 所有还在本周窗口内的序列求和（和控制台一致）；都过期了就是本周没用过
+    let (used_units, window_start) = match summed_usage_units(&usage, now) {
+        Some(units) => (units, window_start_of(&usage)),
+        None => (0, 0),
     };
+    let window_start = if window_start + week > now { window_start } else { 0 };
     Ok(pooled_usage_from_units(used_units, window_start, limit_units, source))
 }
 
@@ -959,10 +982,22 @@ pub async fn fetch_pooled_usage(account_id: &str) -> Result<PooledUsage, String>
     }
 }
 
-/// `GET /api/accounts/:accountId/enterprise-usage`
+/// [GravitexAI] 界面"刷新"按钮：丢掉这个项目的缓存再读
+pub fn invalidate_pooled_usage(account_id: &str) {
+    if let Some(route) = route_for_account(account_id) {
+        let key = usage_cache_key(&route.project, &route.tier);
+        lock_usage_cache(&POOLED_USAGE_CACHE).ready.remove(&key);
+    }
+}
+
+/// `GET /api/accounts/:accountId/enterprise-usage[?refresh=1]`
 pub async fn admin_get_pooled_usage(
     Path(account_id): Path<String>,
+    axum::extract::Query(query): axum::extract::Query<HashMap<String, String>>,
 ) -> Result<Json<PooledUsage>, (StatusCode, Json<Value>)> {
+    if query.get("refresh").is_some_and(|v| v == "1" || v == "true") {
+        invalidate_pooled_usage(&account_id);
+    }
     match fetch_pooled_usage(&account_id).await {
         Ok(usage) => Ok(Json(usage)),
         Err(e) => Err((
@@ -1318,7 +1353,7 @@ mod tests {
                 "points": [{"value": {"int64Value": "93750000"}}]
             }]
         });
-        let parsed = pooled_usage_from_series(&usage, &limit).unwrap();
+        let parsed = pooled_usage_from_series(&usage, &limit, 1796634307 + 3600).unwrap();
         assert_eq!(parsed.used_usd, 83.45);
         assert_eq!(parsed.limit_usd, 187.5);
         assert_eq!(parsed.remaining_usd, 104.05);
@@ -1335,9 +1370,23 @@ mod tests {
                 usage["timeSeries"][0].clone()
             ]
         });
-        let picked = pooled_usage_from_series(&usage_with_crumbs, &limit).unwrap();
+        let picked = pooled_usage_from_series(&usage_with_crumbs, &limit, 1796634307 + 3600).unwrap();
+        // 小序列也要算进去（控制台显示的是总和）
         assert_eq!(picked.used_usd, 83.45);
         assert_eq!(picked.window_start, 1796634307);
+    }
+
+    #[test]
+    fn usage_sums_all_active_series_like_console() {
+        let body = json!({"timeSeries": [
+            {"metric": {"labels": {"window_start_time": "1796634307"}}, "points": [{"value": {"int64Value": "93255020"}}]},
+            {"metric": {"labels": {"window_start_time": "1796841045"}}, "points": [{"value": {"int64Value": "348853"}}]},
+            {"metric": {"labels": {"window_start_time": "1796723330"}}, "points": [{"value": {"int64Value": "73054"}}]},
+            {"metric": {"labels": {"window_start_time": "1795000000"}}, "points": [{"value": {"int64Value": "999999"}}]}
+        ]});
+        // 最后一条已过期不算；前三条加起来 93,676,927 = 187.35 美元
+        assert_eq!(summed_usage_units(&body, 1797040000), Some(93_676_927));
+        assert_eq!(round_cents(93_676_927.0), 187.35);
     }
 
     #[test]
@@ -1359,7 +1408,7 @@ mod tests {
     fn pooled_metric_follows_tier() {
         assert!(pooled_metric_type("gcp-ge-plus-tier", "net_usage").contains("enterprise_plus"));
         assert!(pooled_metric_type("gcp-ge-standard-tier", "limit").contains("enterprise_standard"));
-        assert!(pooled_usage_from_series(&json!({}), &json!({})).is_none());
+        assert!(pooled_usage_from_series(&json!({}), &json!({}), 0).is_none());
     }
 
     #[test]

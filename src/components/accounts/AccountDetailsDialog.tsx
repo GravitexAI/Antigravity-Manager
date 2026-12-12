@@ -1145,7 +1145,8 @@ export default function AccountDetailsDialog({
                         </div>
                     )}
 
-                    <div>
+                    {/* [GravitexAI] 企业号的模型配额恒为 100%，会误导，不显示（看上面的可调用模型和账号列表的企业周用量） */}
+                    {getAccountTier(account) !== 'enterprise' && (<div>
                         <div className="flex gap-6 border-b border-gray-100 dark:border-base-200 mb-4">
                             <button
                                 onClick={() => setActiveTab('basic')}
@@ -1428,7 +1429,7 @@ export default function AccountDetailsDialog({
                                 ))}
                             </div>
                         )}
-                    </div>
+                    </div>)}
                 </div>
             </div>
             <div className="modal-backdrop bg-black/40 backdrop-blur-sm" onClick={onClose}></div>

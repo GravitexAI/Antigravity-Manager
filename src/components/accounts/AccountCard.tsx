@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { motion } from 'framer-motion';
-import { RefreshCw, Lock, Ban, Diamond, Gem, Zap, Circle, Clock, Tag, Power, MoreHorizontal, BookCopy, Check, Trash2, X, Shield, Info } from 'lucide-react';
+import { RefreshCw, Lock, Ban, Diamond, Gem, Zap, Circle, Clock, Tag, Power, MoreHorizontal, BookCopy, Check, Trash2, X, Shield, Info, FlaskConical } from 'lucide-react';
 import { Account, ActiveClientsStatus, getAccountTier, hasAccountFlagshipCapability, hasCustomModelPriorities } from '../../types/account';
 import { formatAccountPriorityBadge, formatAccountPriorityTooltip } from '../../utils/modelPriority';
 import { cn } from '../../utils/cn';
@@ -10,6 +10,7 @@ import { useAccountStore } from '../../stores/useAccountStore';
 import { usePedalModeStore } from '../../stores/usePedalModeStore';
 import { GroupQuotaCard } from './GroupQuotaCard';
 import { EnterprisePoolUsageBar } from './EnterprisePoolUsage';
+import AccountModelTestDialog from './AccountModelTestDialog';
 import { getValidationBlockedStatusLabel } from './accountValidationStatus';
 import { showToast } from '../common/ToastContainer';
 import { exportAccounts, releaseAccountQoSJail } from '../../services/accountService';
@@ -56,6 +57,7 @@ function AccountCard({ account, selected, onSelect, isCurrent: propIsCurrent, ac
 
     // Modal states
     const [isActionsModalOpen, setIsActionsModalOpen] = useState(false);
+    const [isModelTestOpen, setIsModelTestOpen] = useState(false); // [GravitexAI] 模型测试弹窗
     const [actionsModalInitialView, setActionsModalInitialView] = useState<'menu' | 'tags'>('menu');
     const [isCopied, setIsCopied] = useState(false);
 
@@ -503,7 +505,7 @@ function AccountCard({ account, selected, onSelect, isCurrent: propIsCurrent, ac
             </div>
 
             {/* Footer: 4 Action Buttons in 2x2 Grid */}
-            <div className="grid grid-cols-2 gap-1.5 w-full pt-2 pb-1 border-t border-gray-100 dark:border-base-200">
+            <div className="grid grid-cols-3 gap-1.5 w-full pt-2 pb-1 border-t border-gray-100 dark:border-base-200">
                 {/* 1. 切换（点击向上展开 4 个客户端微标选项） */}
                 <AccountSwitchMenu
                     accountId={account.id}
@@ -550,6 +552,17 @@ function AccountCard({ account, selected, onSelect, isCurrent: propIsCurrent, ac
                     <span>{account.proxy_disabled ? t('accounts.action_enable', '启用') : t('accounts.action_disable', '停用')}</span>
                 </button>
 
+                {/* [GravitexAI] 按模型测试 */}
+                <button
+                    type="button"
+                    onClick={(e) => { e.stopPropagation(); setIsModelTestOpen(true); }}
+                    className="flex items-center justify-center gap-1.5 px-2 py-1.5 rounded-lg text-xs font-medium transition-all bg-violet-50 hover:bg-violet-100 dark:bg-violet-900/20 dark:hover:bg-violet-900/40 text-violet-600 dark:text-violet-400 border border-violet-200/60 dark:border-violet-800/40"
+                    title="按模型测试这个号能不能调通"
+                >
+                    <FlaskConical className="w-3.5 h-3.5" />
+                    <span>测试</span>
+                </button>
+
                 {/* [GravitexAI] 账号详情直接放出来 */}
                 <button
                     type="button"
@@ -578,6 +591,9 @@ function AccountCard({ account, selected, onSelect, isCurrent: propIsCurrent, ac
             </div>
 
             {/* Modals */}
+            {isModelTestOpen && (
+                <AccountModelTestDialog account={account} onClose={() => setIsModelTestOpen(false)} />
+            )}
             <AccountActionsModal
                 isOpen={isActionsModalOpen}
                 onClose={() => setIsActionsModalOpen(false)}

@@ -47,6 +47,7 @@ import {
     Eye,
     EyeOff,
     Info,
+    FlaskConical,
 } from 'lucide-react';
 import { type Account, type ActiveClientsStatus, getAccountTier, hasAccountFlagshipCapability, hasCustomModelPriorities } from '../../types/account';
 import { formatAccountPriorityBadge, formatAccountPriorityTooltip } from '../../utils/modelPriority';
@@ -78,6 +79,7 @@ import {
     type QuotaSortMetric,
 } from '../../utils/accountSort';
 import AccountActionsModal from './AccountActionsModal';
+import AccountModelTestDialog from './AccountModelTestDialog';
 import SelectionCheckbox from './SelectionCheckbox';
 
 // ============================================================================
@@ -325,6 +327,7 @@ function AccountRowContent({
     const isBanned = Boolean(account.banned);
 
     const [isActionsModalOpen, setIsActionsModalOpen] = useState(false);
+    const [isModelTestOpen, setIsModelTestOpen] = useState(false); // [GravitexAI] 模型测试弹窗
     const [actionsModalInitialView, setActionsModalInitialView] = useState<'menu' | 'tags'>('menu');
     const [isCopied, setIsCopied] = useState(false);
 
@@ -790,7 +793,7 @@ function AccountRowContent({
                     : "bg-white dark:bg-base-100",
                 !isRowActive && "group-hover:bg-gray-50 dark:group-hover:bg-base-200"
             )}>
-                <div className="grid grid-cols-2 gap-1 w-full max-w-[156px] mx-auto">
+                <div className="grid grid-cols-3 gap-1 w-full max-w-[216px] mx-auto">
                     {/* 1. 切换（点击向上展开 4 个客户端微标选项） */}
                     <AccountSwitchMenu
                         accountId={account.id}
@@ -837,6 +840,16 @@ function AccountRowContent({
                         </span>
                     </button>
 
+                    {/* [GravitexAI] 按模型测试这个号（参照 gravitex 渠道管理的测试） */}
+                    <button
+                        className="flex items-center justify-center gap-0.5 px-1 py-1 rounded-lg text-xs font-semibold transition-all shadow-xs bg-violet-50 dark:bg-violet-900/20 text-violet-600 dark:text-violet-400 hover:bg-violet-100 dark:hover:bg-violet-900/40 border border-violet-200/60 dark:border-violet-800/40 active:scale-95"
+                        onClick={(e) => { e.stopPropagation(); setIsModelTestOpen(true); }}
+                        title="按模型测试这个号能不能调通"
+                    >
+                        <FlaskConical className="w-3 h-3 flex-shrink-0" />
+                        <span className="truncate">测试</span>
+                    </button>
+
                     {/* [GravitexAI] 账号详情从"更多"里拿出来直接放操作列（客户端切换按钮已隐藏，正好空出一格） */}
                     <button
                         className="flex items-center justify-center gap-0.5 px-1 py-1 rounded-lg text-xs font-semibold transition-all shadow-xs bg-blue-50 dark:bg-blue-900/20 text-blue-600 dark:text-blue-400 hover:bg-blue-100 dark:hover:bg-blue-900/40 border border-blue-200/60 dark:border-blue-800/40 active:scale-95"
@@ -863,6 +876,9 @@ function AccountRowContent({
                 </div>
 
                 {/* Modals */}
+                {isModelTestOpen && (
+                    <AccountModelTestDialog account={account} onClose={() => setIsModelTestOpen(false)} />
+                )}
                 <AccountActionsModal
                     isOpen={isActionsModalOpen}
                     onClose={() => setIsActionsModalOpen(false)}
