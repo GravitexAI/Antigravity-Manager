@@ -1243,17 +1243,17 @@ mod tests {
                 ]
             }
         });
-        std::fs::write(
+        crate::modules::storage::write(
             accounts_dir.join("acc-disabled-hydrogen.json"),
             disabled_acc.to_string(),
         )
         .unwrap();
-        std::fs::write(
+        crate::modules::storage::write(
             accounts_dir.join("acc-active-flash.json"),
             active_acc.to_string(),
         )
         .unwrap();
-        std::fs::write(
+        crate::modules::storage::write(
             data_dir.join("accounts.json"),
             serde_json::json!({
                 "version": "2.0",
@@ -1414,17 +1414,17 @@ mod tests {
                 ]
             }
         });
-        std::fs::write(
+        crate::modules::storage::write(
             accounts_dir.join("acc-pos.json"),
             serde_json::to_string(&acc_pos).unwrap(),
         )
         .unwrap();
-        std::fs::write(
+        crate::modules::storage::write(
             accounts_dir.join("acc-zero.json"),
             serde_json::to_string(&acc_zero).unwrap(),
         )
         .unwrap();
-        std::fs::write(
+        crate::modules::storage::write(
             data_dir.join("accounts.json"),
             serde_json::json!({
                 "accounts": [
@@ -1498,8 +1498,8 @@ mod tests {
             "token": { "access_token": "a", "refresh_token": "r", "expires_in": 3600, "expiry_timestamp": now + 3600 },
             "quota": { "last_updated": now, "models": [{ "name": "claude-sonnet-4-6", "percentage": 100, "reset_time": reset }] }
         });
-        std::fs::write(data_dir.join("accounts/acc-1.json"), acc.to_string()).unwrap();
-        std::fs::write(
+        crate::modules::storage::write(data_dir.join("accounts/acc-1.json"), acc.to_string()).unwrap();
+        crate::modules::storage::write(
             data_dir.join("accounts.json"),
             r#"{"accounts":[{"id":"acc-1","email":"free@example.invalid","disabled":false,"proxy_disabled":false}]}"#,
         )
@@ -1531,8 +1531,8 @@ mod tests {
             "token": { "access_token": "a", "refresh_token": "r", "expires_in": 3600, "expiry_timestamp": now + 3600 },
             "quota": { "last_updated": now, "models": [{ "name": "gemini-4-hydrogen-tiered-high", "percentage": 100, "reset_time": reset }] }
         });
-        std::fs::write(data_dir.join("accounts/acc-1.json"), acc.to_string()).unwrap();
-        std::fs::write(
+        crate::modules::storage::write(data_dir.join("accounts/acc-1.json"), acc.to_string()).unwrap();
+        crate::modules::storage::write(
             data_dir.join("accounts.json"),
             r#"{"accounts":[{"id":"acc-1","email":"pool@example.invalid","disabled":false,"proxy_disabled":false}]}"#,
         )

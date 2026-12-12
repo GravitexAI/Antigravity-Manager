@@ -599,6 +599,19 @@ pub fn run() {
     // Tune Linux glibc allocator before spawning Tokio worker threads (Issue #4054)
     modules::memory_stats::configure_process_allocator();
 
+    // [GravitexAI] MySQL 存储：配了 AGM_MYSQL_URL 才启用，必须在任何配置/账号读取之前初始化；
+    // 配了却连不上就直接退出，避免一部分数据写本地、一部分写库造成分叉
+    match modules::storage::init_from_env() {
+        Ok(()) if modules::storage::mysql_enabled() => {
+            eprintln!("[Storage] MySQL storage enabled");
+        }
+        Ok(()) => {}
+        Err(e) => {
+            eprintln!("[Storage] failed to initialize MySQL storage: {}", e);
+            std::process::exit(1);
+        }
+    }
+
     // Record main thread ID on Linux for display disconnection guard
     #[cfg(target_os = "linux")]
     linux_display_guard::record_main_thread_id();

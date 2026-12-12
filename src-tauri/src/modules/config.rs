@@ -69,7 +69,7 @@ fn load_app_config_unlocked(auto_persist_on_change: bool) -> Result<AppConfig, S
     let data_dir = get_data_dir()?;
     let config_path = data_dir.join(CONFIG_FILE);
 
-    if !config_path.exists() {
+    if !crate::modules::storage::exists(&config_path) {
         let mut config = AppConfig::new();
         // [FIX #1460] Persist initial config to prevent new API Key on every refresh
         if auto_persist_on_change {
@@ -84,7 +84,7 @@ fn load_app_config_unlocked(auto_persist_on_change: bool) -> Result<AppConfig, S
         return Ok(config);
     }
 
-    let content = fs::read_to_string(&config_path)
+    let content = crate::modules::storage::read_to_string(&config_path)
         .map_err(|e| format!("failed_to_read_config_file: {}", e))?;
 
     let (mut config, modified) = parse_and_migrate_config(&content)?;
@@ -108,14 +108,14 @@ pub fn load_app_config() -> Result<AppConfig, String> {
     let data_dir = get_data_dir()?;
     let config_path = data_dir.join(CONFIG_FILE);
 
-    if !config_path.exists() {
+    if !crate::modules::storage::exists(&config_path) {
         let _guard = CONFIG_WRITE_LOCK
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         return load_app_config_unlocked(true);
     }
 
-    let content = fs::read_to_string(&config_path)
+    let content = crate::modules::storage::read_to_string(&config_path)
         .map_err(|e| format!("failed_to_read_config_file: {}", e))?;
 
     let (config, modified) = parse_and_migrate_config(&content)?;
@@ -432,8 +432,8 @@ fn save_app_config_unlocked(config: &mut AppConfig) -> Result<(), String> {
 
     // Every persisted mutation advances the revision, including dedicated endpoints.
     // Do not call load_app_config here: migration could recursively acquire the write lock.
-    let previous_revision = if config_path.exists() {
-        let raw = fs::read_to_string(&config_path).map_err(|e| e.to_string())?;
+    let previous_revision = if crate::modules::storage::exists(&config_path) {
+        let raw = crate::modules::storage::read_to_string(&config_path).map_err(|e| e.to_string())?;
         if raw.trim().is_empty() {
             0
         } else {
@@ -520,7 +520,7 @@ pub fn save_generic_app_config(mut incoming: AppConfig) -> Result<AppConfig, Str
 
     let data_dir = get_data_dir()?;
     let config_path = data_dir.join(CONFIG_FILE);
-    if config_path.exists() {
+    if crate::modules::storage::exists(&config_path) {
         let disk = load_app_config_unlocked(false)?;
         if incoming.config_revision == 0 || incoming.config_revision != disk.config_revision {
             return Err("CONFIG_CONFLICT: Configuration changed; reload before saving".into());
@@ -729,7 +729,7 @@ mod tests {
         save_app_config(&initial).expect("seed disk config");
 
         let config_path = guard.dir.join(CONFIG_FILE);
-        let bytes_before = std::fs::read(&config_path).expect("read seeded config bytes");
+        let bytes_before = crate::modules::storage::read(&config_path).expect("read seeded config bytes");
         let (_, changed_noop) = update_app_config_if(|cfg| {
             // Mutate an unrelated field while returning false: if the guard were bypassed,
             // raw bytes on disk and reloaded theme would diverge.
@@ -739,7 +739,7 @@ mod tests {
         .expect("noop update");
         assert!(!changed_noop);
         assert_eq!(
-            std::fs::read(&config_path).expect("read config bytes after noop"),
+            crate::modules::storage::read(&config_path).expect("read config bytes after noop"),
             bytes_before
         );
         assert_eq!(load_app_config().unwrap().theme, "light");
@@ -755,7 +755,7 @@ mod tests {
         .expect("real update");
         assert!(changed_real);
         assert!(!updated.proxy.enable_logging);
-        assert!(config_path.exists());
+        assert!(crate::modules::storage::exists(&config_path));
         assert!(!load_app_config().unwrap().proxy.enable_logging);
     }
 }

@@ -73,7 +73,7 @@ mod tests {
     /// Helper to write corrupted content to accounts.json
     fn write_corrupted_index(path: &PathBuf, content: &[u8]) {
         let index_path = path.join("accounts.json");
-        fs::write(&index_path, content).expect("Failed to write corrupted index");
+        crate::modules::storage::write(&index_path, content).expect("Failed to write corrupted index");
     }
 
     /// Helper to create a valid account file in accounts/ directory
@@ -98,7 +98,7 @@ mod tests {
 
         let content = serde_json::to_string_pretty(&account).expect("Failed to serialize account");
         let account_path = accounts_dir.join(format!("{}.json", account_id));
-        fs::write(&account_path, content).expect("Failed to write account file");
+        crate::modules::storage::write(&account_path, content).expect("Failed to write account file");
     }
 
     #[test]
@@ -329,10 +329,10 @@ mod tests {
         let real_pointer = dirs::home_dir()
             .expect("home")
             .join(".antigravity_tools_location");
-        let real_pointer_before = fs::read_to_string(&real_pointer).ok();
+        let real_pointer_before = crate::modules::storage::read_to_string(&real_pointer).ok();
 
         let src = TestDataDir::new();
-        fs::write(src.path().join("marker.txt"), "hello").unwrap();
+        crate::modules::storage::write(src.path().join("marker.txt"), "hello").unwrap();
 
         let dest_parent = TestDataDir::new();
         let dest = dest_parent.path().join("moved_data");
@@ -362,7 +362,7 @@ mod tests {
             assert!(resolved.join("marker.txt").exists());
             assert!(!src.path().join("marker.txt").exists());
             assert_eq!(
-                fs::read_to_string(resolved.join("marker.txt")).unwrap(),
+                crate::modules::storage::read_to_string(resolved.join("marker.txt")).unwrap(),
                 "hello"
             );
             let shown = format_data_dir_path(&resolved);
@@ -372,12 +372,12 @@ mod tests {
             );
             // 指针必须写在被重定向后的临时位置
             assert_eq!(
-                fs::read_to_string(&pointer_path).unwrap().trim(),
+                crate::modules::storage::read_to_string(&pointer_path).unwrap().trim(),
                 format_data_dir_path(&resolved)
             );
         }));
 
-        let real_pointer_after = fs::read_to_string(&real_pointer).ok();
+        let real_pointer_after = crate::modules::storage::read_to_string(&real_pointer).ok();
         restore();
 
         assert_eq!(
@@ -523,7 +523,7 @@ mod tests {
 
         // accounts.json does not exist
         let index_path = dir.path().join("accounts.json");
-        assert!(!index_path.exists());
+        assert!(!crate::modules::storage::exists(&index_path));
 
         // Load account index - should recover from accounts directory
         let result = load_account_index_in_dir(dir.path());
@@ -895,7 +895,7 @@ mod tests {
 
         // Verify accounts.json exists and is corrupt
         let index_path = dir.path().join("accounts.json");
-        assert!(index_path.exists(), "accounts.json should exist");
+        assert!(crate::modules::storage::exists(&index_path), "accounts.json should exist");
 
         // Call load_account_index to trigger recovery and backup creation
         let recovered =
@@ -923,7 +923,7 @@ mod tests {
 
         // Verify backup contains the original garbage content
         let backup_content =
-            fs::read(&backup_files[0].path()).expect("Should be able to read backup file");
+            crate::modules::storage::read(&backup_files[0].path()).expect("Should be able to read backup file");
         assert_eq!(
             backup_content, garbage_content,
             "Backup should contain original corrupt content"
@@ -943,9 +943,9 @@ mod tests {
         let account_path = dir.path().join("accounts").join("corrupt-tail-acc.json");
 
         // Append trailing '}' to simulate Issue #3345
-        let mut raw = fs::read_to_string(&account_path).unwrap();
+        let mut raw = crate::modules::storage::read_to_string(&account_path).unwrap();
         raw.push('}');
-        fs::write(&account_path, &raw).unwrap();
+        crate::modules::storage::write(&account_path, &raw).unwrap();
 
         // Load account should successfully self-heal and return valid Account
         let loaded =
@@ -954,7 +954,7 @@ mod tests {
         assert_eq!(loaded.email, "tail@example.com");
 
         // Verify the file was cleaned and re-written as valid JSON
-        let healed_raw = fs::read_to_string(&account_path).unwrap();
+        let healed_raw = crate::modules::storage::read_to_string(&account_path).unwrap();
         let regular_parse: Result<Account, _> = serde_json::from_str(&healed_raw);
         assert!(
             regular_parse.is_ok(),
@@ -2799,7 +2799,7 @@ fn persist_clean_env(dir: &Path) {
 
 fn read_location_pointer() -> Option<PathBuf> {
     let path = location_pointer_path().ok()?;
-    let content = fs::read_to_string(path).ok()?;
+    let content = crate::modules::storage::read_to_string(path).ok()?;
     let trimmed = content.trim();
     if trimmed.is_empty() {
         return None;
@@ -2813,7 +2813,7 @@ fn read_location_pointer() -> Option<PathBuf> {
 
 fn write_location_pointer(dir: &Path) -> Result<(), String> {
     let pointer = location_pointer_path()?;
-    fs::write(&pointer, format_data_dir_path(dir).as_bytes())
+    crate::modules::storage::write(&pointer, format_data_dir_path(dir).as_bytes())
         .map_err(|e| format!("写入数据目录指针失败: {}", e))
 }
 
@@ -2854,7 +2854,7 @@ fn apply_data_dir(dir: &Path) -> Result<(), String> {
     ensure_dir(&dir)?;
     if is_default_data_dir(&dir) {
         if let Ok(pointer) = location_pointer_path() {
-            let _ = fs::remove_file(pointer);
+            let _ = crate::modules::storage::remove_file(pointer);
         }
     } else {
         write_location_pointer(&dir)?;
@@ -3095,14 +3095,14 @@ fn try_migrate_legacy_single_file(data_dir: &PathBuf, raw_content: &str) -> Opti
 fn load_account_index_in_dir(data_dir: &PathBuf) -> Result<AccountIndex, String> {
     let index_path = data_dir.join(ACCOUNTS_INDEX);
 
-    if !index_path.exists() {
+    if !crate::modules::storage::exists(&index_path) {
         crate::modules::logger::log_warn(
             "Account index file not found, checking backup or accounts directory",
         );
         // [FIX #3726] 优先检查是否存在 accounts.json-backup 备份文件，支持失败无缝重新导入
         let backup_path = data_dir.join(ACCOUNTS_BACKUP_INDEX);
         if backup_path.exists() {
-            if let Ok(backup_content) = fs::read_to_string(&backup_path) {
+            if let Ok(backup_content) = crate::modules::storage::read_to_string(&backup_path) {
                 if let Some(restored) = try_migrate_legacy_single_file(data_dir, &backup_content) {
                     crate::modules::logger::log_info(
                         "✅ [Recovery] Successfully restored accounts from accounts.json-backup!",
@@ -3118,7 +3118,7 @@ fn load_account_index_in_dir(data_dir: &PathBuf) -> Result<AccountIndex, String>
     }
 
     let raw_content =
-        fs::read(&index_path).map_err(|e| format!("failed_to_read_account_index: {}", e))?;
+        crate::modules::storage::read(&index_path).map_err(|e| format!("failed_to_read_account_index: {}", e))?;
 
     // If file is empty, attempt recovery
     if raw_content.is_empty() {
@@ -3127,7 +3127,7 @@ fn load_account_index_in_dir(data_dir: &PathBuf) -> Result<AccountIndex, String>
         );
         let backup_path = data_dir.join(ACCOUNTS_BACKUP_INDEX);
         if backup_path.exists() {
-            if let Ok(backup_content) = fs::read_to_string(&backup_path) {
+            if let Ok(backup_content) = crate::modules::storage::read_to_string(&backup_path) {
                 if let Some(restored) = try_migrate_legacy_single_file(data_dir, &backup_content) {
                     return Ok(restored);
                 }
@@ -3148,7 +3148,7 @@ fn load_account_index_in_dir(data_dir: &PathBuf) -> Result<AccountIndex, String>
         );
         let backup_path = data_dir.join(ACCOUNTS_BACKUP_INDEX);
         if backup_path.exists() {
-            if let Ok(backup_content) = fs::read_to_string(&backup_path) {
+            if let Ok(backup_content) = crate::modules::storage::read_to_string(&backup_path) {
                 if let Some(restored) = try_migrate_legacy_single_file(data_dir, &backup_content) {
                     return Ok(restored);
                 }
@@ -3199,7 +3199,7 @@ fn rebuild_index_from_accounts_in_dir(data_dir: &PathBuf) -> Result<AccountIndex
     let mut summaries = Vec::new();
 
     if accounts_dir.exists() {
-        if let Ok(entries) = fs::read_dir(&accounts_dir) {
+        if let Ok(entries) = crate::modules::storage::read_dir(&accounts_dir) {
             for entry in entries.filter_map(|e| e.ok()) {
                 let path = entry.path();
                 if path.extension().map_or(false, |ext| ext == "json") {
@@ -3258,7 +3258,7 @@ fn rebuild_index_from_accounts_in_dir(data_dir: &PathBuf) -> Result<AccountIndex
 
 /// Load account from a specific path with self-healing support for trailing characters/corrupted suffixes
 fn load_account_at_path(account_path: &PathBuf) -> Result<Account, String> {
-    let content = fs::read_to_string(account_path)
+    let content = crate::modules::storage::read_to_string(account_path)
         .map_err(|e| format!("failed_to_read_account_data: {}", e))?;
 
     let mut account = match serde_json::from_str::<Account>(&content) {
@@ -3312,7 +3312,7 @@ pub fn indexed_account_count() -> usize {
         return 0;
     };
     let index_path = data_dir.join(ACCOUNTS_INDEX);
-    let Ok(raw) = fs::read(&index_path) else {
+    let Ok(raw) = crate::modules::storage::read(&index_path) else {
         return 0;
     };
     let sanitized = sanitize_index_content(&raw);
@@ -3421,13 +3421,13 @@ fn clean_duplicate_account_files(accounts_dir: &Path, active_id: &str, email: &s
         return;
     }
 
-    if let Ok(entries) = fs::read_dir(accounts_dir) {
+    if let Ok(entries) = crate::modules::storage::read_dir(accounts_dir) {
         for entry in entries.filter_map(|e| e.ok()) {
             let path = entry.path();
             if path.extension().map_or(false, |ext| ext == "json") {
                 if let Some(stem) = path.file_stem().and_then(|s| s.to_str()) {
                     if stem != active_id {
-                        if let Ok(content) = fs::read_to_string(&path) {
+                        if let Ok(content) = crate::modules::storage::read_to_string(&path) {
                             if let Ok(val) = serde_json::from_str::<serde_json::Value>(&content) {
                                 if let Some(e) = val.get("email").and_then(|v| v.as_str()) {
                                     if e.trim().to_lowercase() == norm_email {
@@ -3435,7 +3435,7 @@ fn clean_duplicate_account_files(accounts_dir: &Path, active_id: &str, email: &s
                                             "🧹 [Idempotency] Cleaning up duplicate orphan account file {:?} for email {}",
                                             path, email
                                         ));
-                                        let _ = fs::remove_file(&path);
+                                        let _ = crate::modules::storage::remove_file(&path);
                                     }
                                 }
                             }
@@ -3706,7 +3706,7 @@ pub fn delete_account(account_id: &str) -> Result<(), String> {
 
     let accounts_dir = get_accounts_dir()?;
     let account_path = accounts_dir.join(format!("{}.json", account_id));
-    let file_existed = account_path.exists();
+    let file_existed = crate::modules::storage::exists(&account_path);
 
     // 既未在索引中匹配，磁盘上也不存在实体文件，才报错未找到
     if !index_modified && !file_existed {
@@ -3725,7 +3725,7 @@ pub fn delete_account(account_id: &str) -> Result<(), String> {
 
     // 无论索引中是否存在，均尝试删除物理凭据文件（兜底清理孤儿文件）；删除失败通过 ? 向上抛错
     if file_existed {
-        fs::remove_file(&account_path)
+        crate::modules::storage::remove_file(&account_path)
             .map_err(|e| format!("failed_to_delete_account_file: {}", e))?;
     }
 
@@ -3770,8 +3770,8 @@ pub fn delete_accounts(account_ids: &[String]) -> Result<(), String> {
 
         // Delete account file
         let account_path = accounts_dir.join(format!("{}.json", account_id));
-        if account_path.exists() {
-            let _ = fs::remove_file(&account_path);
+        if crate::modules::storage::exists(&account_path) {
+            let _ = crate::modules::storage::remove_file(&account_path);
         }
 
         // [FIX #1477] Trigger TokenManager cache cleanup signal

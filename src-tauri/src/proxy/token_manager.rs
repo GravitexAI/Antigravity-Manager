@@ -115,13 +115,13 @@ async fn update_account_json(
     let path = path.to_path_buf();
     tokio::task::spawn_blocking(move || {
         let _account_write = crate::modules::account::lock_account_file_updates()?;
-        let raw = std::fs::read_to_string(&path).map_err(|e| format!("读取文件失败: {}", e))?;
+        let raw = crate::modules::storage::read_to_string(&path).map_err(|e| format!("读取文件失败: {}", e))?;
         let mut content: serde_json::Value =
             serde_json::from_str(&raw).map_err(|e| format!("解析 JSON 失败: {}", e))?;
         update(&mut content);
         let serialized = serde_json::to_string_pretty(&content)
             .map_err(|e| format!("序列化 JSON 失败: {}", e))?;
-        std::fs::write(&path, serialized).map_err(|e| format!("写入文件失败: {}", e))
+        crate::modules::storage::write(&path, serialized).map_err(|e| format!("写入文件失败: {}", e))
     })
     .await
     .map_err(|e| format!("spawn_blocking panicked: {}", e))?
@@ -819,7 +819,7 @@ impl TokenManager {
                             else {
                                 return;
                             };
-                            let Ok(raw) = std::fs::read_to_string(&write_path) else {
+                            let Ok(raw) = crate::modules::storage::read_to_string(&write_path) else {
                                 return;
                             };
                             let Ok(mut val) = serde_json::from_str::<serde_json::Value>(&raw)
@@ -842,7 +842,7 @@ impl TokenManager {
                                 val["token"]["oauth_client_key"] = ck.into();
                             }
                             if let Ok(s) = serde_json::to_string_pretty(&val) {
-                                let _ = std::fs::write(&write_path, s);
+                                let _ = crate::modules::storage::write(&write_path, s);
                             }
                         });
                     }
@@ -968,7 +968,7 @@ impl TokenManager {
                         let Ok(_lk) = crate::modules::account::lock_account_file_updates() else {
                             return;
                         };
-                        let Ok(raw) = std::fs::read_to_string(&write_path) else {
+                        let Ok(raw) = crate::modules::storage::read_to_string(&write_path) else {
                             return;
                         };
                         let Ok(mut val) = serde_json::from_str::<serde_json::Value>(&raw) else {
@@ -976,7 +976,7 @@ impl TokenManager {
                         };
                         val["token"]["project_id"] = pid_clone.into();
                         if let Ok(s) = serde_json::to_string_pretty(&val) {
-                            let _ = std::fs::write(&write_path, s);
+                            let _ = crate::modules::storage::write(&write_path, s);
                         }
                     });
                     trimmed
@@ -1026,10 +1026,10 @@ impl TokenManager {
         data_dir: &std::path::Path,
     ) -> (Option<HashSet<String>>, HashSet<String>) {
         let index_file = data_dir.join("accounts.json");
-        if !index_file.exists() {
+        if !crate::modules::storage::exists(&index_file) {
             return (None, HashSet::new());
         }
-        let Ok(content) = std::fs::read_to_string(&index_file) else {
+        let Ok(content) = crate::modules::storage::read_to_string(&index_file) else {
             return (None, HashSet::new());
         };
         let Ok(index_val) = serde_json::from_str::<serde_json::Value>(&content) else {
@@ -1068,7 +1068,7 @@ impl TokenManager {
         if valid_ids.contains(stem) {
             return true;
         }
-        std::fs::read_to_string(path)
+        crate::modules::storage::read_to_string(path)
             .ok()
             .and_then(|content| serde_json::from_str::<serde_json::Value>(&content).ok())
             .and_then(|v| v.get("id").and_then(|id| id.as_str()).map(str::to_string))
@@ -1088,7 +1088,7 @@ impl TokenManager {
             Self::read_accounts_index_sets(&self.resolved_data_dir());
 
         let entries =
-            std::fs::read_dir(&accounts_dir).map_err(|e| format!("读取账号目录失败: {}", e))?;
+            crate::modules::storage::read_dir(&accounts_dir).map_err(|e| format!("读取账号目录失败: {}", e))?;
 
         // 阶段 1：在局部集合中加载新账号，严禁提前清空现有活跃池导致并发 503 宕机
         let mut new_tokens = std::collections::HashMap::new();
@@ -1122,7 +1122,7 @@ impl TokenManager {
             if disabled_in_index.contains(stem) {
                 // 实体文件是账号状态的真实权威来源。先检查实体文件，若实体文件本身未停用（索引数据陈旧），以实体文件为准；
                 // 仅当实体文件确实标记为停用或不可读时才跳过。
-                let is_truly_disabled = if let Ok(content) = std::fs::read_to_string(&path) {
+                let is_truly_disabled = if let Ok(content) = crate::modules::storage::read_to_string(&path) {
                     if let Ok(acc_json) = serde_json::from_str::<serde_json::Value>(&content) {
                         let is_disabled = acc_json
                             .get("disabled")
@@ -1267,7 +1267,7 @@ impl TokenManager {
             .data_dir
             .join("accounts")
             .join(format!("{}.json", account_id));
-        if !path.exists() {
+        if !crate::modules::storage::exists(&path) {
             self.remove_account_and_clear_locks(account_id).await;
             return Err(format!("账号文件不存在: {:?}", path));
         }
@@ -1276,8 +1276,8 @@ impl TokenManager {
         // 若 accounts.json 索引标记了停用，且实体文件也确实停用，则快速从内存池移除；
         // 若实体文件未停用（索引发生漂移），则以实体文件为准继续加载。
         let index_file = self.resolved_data_dir().join("accounts.json");
-        if index_file.exists() {
-            if let Ok(content) = std::fs::read_to_string(&index_file) {
+        if crate::modules::storage::exists(&index_file) {
+            if let Ok(content) = crate::modules::storage::read_to_string(&index_file) {
                 if let Ok(index_val) = serde_json::from_str::<serde_json::Value>(&content) {
                     if let Some(accs) = index_val.get("accounts").and_then(|a| a.as_array()) {
                         let in_index = accs
@@ -1519,7 +1519,7 @@ impl TokenManager {
         const RETRY_DELAY_MS: u64 = 5;
 
         for attempt in 0..=MAX_RETRIES {
-            let content = match tokio::fs::read_to_string(account_path).await {
+            let content = match crate::modules::storage::read_to_string(account_path) {
                 Ok(c) => c,
                 Err(e) => {
                     // If the file is gone, the in-memory token is definitely stale.
@@ -1925,7 +1925,7 @@ impl TokenManager {
     }
 
     async fn load_single_account(&self, path: &PathBuf) -> Result<Option<ProxyToken>, String> {
-        let content = std::fs::read_to_string(path).map_err(|e| format!("读取文件失败: {}", e))?;
+        let content = crate::modules::storage::read_to_string(path).map_err(|e| format!("读取文件失败: {}", e))?;
 
         let mut account: serde_json::Value =
             serde_json::from_str(&content).map_err(|e| format!("解析 JSON 失败: {}", e))?;
@@ -2972,7 +2972,7 @@ impl TokenManager {
     /// * `model_name` - 目标模型名称（已标准化）
     #[allow(dead_code)] // 预留给精确配额读取逻辑
     fn get_model_quota_from_json(account_path: &PathBuf, model_name: &str) -> Option<i32> {
-        let content = std::fs::read_to_string(account_path).ok()?;
+        let content = crate::modules::storage::read_to_string(account_path).ok()?;
         let account: serde_json::Value = serde_json::from_str(&content).ok()?;
         let models = account.get("quota")?.get("models")?.as_array()?;
 
@@ -3005,9 +3005,9 @@ impl TokenManager {
     /// `read_to_string + serde_json::from_str` 每个账号文件。这里只缓存解析结果，
     /// 文件变化（长度或 mtime）时立即失效，不引入 TTL 语义漂移。
     fn get_available_models_from_json(account_path: &PathBuf) -> Option<HashSet<String>> {
-        let meta = std::fs::metadata(account_path).ok()?;
-        let len = meta.len();
-        let modified = meta.modified().ok();
+        // [GravitexAI] 托管到 MySQL 时用缓存里的长度与最后写入时间
+        let (len, mtime) = crate::modules::storage::len_and_mtime(account_path).ok()?;
+        let modified = Some(mtime);
 
         if let Some(hit) = ACCOUNT_MODEL_FILE_CACHE.get(account_path) {
             if hit.len == len && hit.modified == modified {
@@ -3031,7 +3031,7 @@ impl TokenManager {
     }
 
     fn parse_available_models_from_json(account_path: &PathBuf) -> Option<HashSet<String>> {
-        let content = std::fs::read_to_string(account_path).ok()?;
+        let content = crate::modules::storage::read_to_string(account_path).ok()?;
         let account: serde_json::Value = serde_json::from_str(&content).ok()?;
         let mut result = HashSet::new();
         if let Some(models) = account
@@ -4541,7 +4541,7 @@ impl TokenManager {
         let mut disabled = 0usize;
         let mut available = 0usize;
 
-        let Ok(entries) = std::fs::read_dir(&accounts_dir) else {
+        let Ok(entries) = crate::modules::storage::read_dir(&accounts_dir) else {
             return (0, 0, 0);
         };
         for entry in entries.flatten() {
@@ -4549,7 +4549,7 @@ impl TokenManager {
             if path.extension().and_then(|s| s.to_str()) != Some("json") {
                 continue;
             }
-            let Ok(content) = std::fs::read_to_string(&path) else {
+            let Ok(content) = crate::modules::storage::read_to_string(&path) else {
                 continue;
             };
             let Ok(account) = serde_json::from_str::<serde_json::Value>(&content) else {
@@ -6164,7 +6164,7 @@ impl TokenManager {
     pub fn clear_all_rate_limits(&self) {
         self.rate_limit_tracker.clear_all();
         let accounts_dir = self.resolved_data_dir().join("accounts");
-        if let Ok(entries) = std::fs::read_dir(accounts_dir) {
+        if let Ok(entries) = crate::modules::storage::read_dir(accounts_dir) {
             for entry in entries.flatten() {
                 if entry.path().extension().and_then(|value| value.to_str()) == Some("json") {
                     if let Some(account_id) =
@@ -6185,7 +6185,7 @@ impl TokenManager {
         let Ok(_account_write) = crate::modules::account::lock_account_file_updates() else {
             return false;
         };
-        let Ok(raw) = std::fs::read_to_string(&path) else {
+        let Ok(raw) = crate::modules::storage::read_to_string(&path) else {
             return false;
         };
         let Ok(mut content) = serde_json::from_str::<serde_json::Value>(&raw) else {
@@ -6204,7 +6204,7 @@ impl TokenManager {
         let Ok(serialized) = serde_json::to_string_pretty(&content) else {
             return false;
         };
-        std::fs::write(path, serialized).is_ok()
+        crate::modules::storage::write(path, serialized).is_ok()
     }
 
     /// 标记账号请求成功，重置连续失败计数
@@ -6830,7 +6830,7 @@ impl TokenManager {
             .join("accounts")
             .join(format!("{}.json", account_id));
 
-        let content = std::fs::read_to_string(&account_path).ok()?;
+        let content = crate::modules::storage::read_to_string(&account_path).ok()?;
         let account: serde_json::Value = serde_json::from_str(&content).ok()?;
         let models = account
             .get("quota")
@@ -7741,7 +7741,7 @@ impl TokenManager {
                 .join(format!("{}.json", account_id))
         };
 
-        let Ok(raw) = std::fs::read_to_string(&path) else {
+        let Ok(raw) = crate::modules::storage::read_to_string(&path) else {
             return;
         };
         let Ok(mut content) = serde_json::from_str::<serde_json::Value>(&raw) else {
@@ -7772,7 +7772,7 @@ impl TokenManager {
         let Ok(serialized) = serde_json::to_string_pretty(&content) else {
             return;
         };
-        if let Err(e) = std::fs::write(&path, serialized) {
+        if let Err(e) = crate::modules::storage::write(&path, serialized) {
             tracing::debug!("Failed to persist live limit for {}: {}", account_id, e);
         }
     }
@@ -7796,7 +7796,7 @@ impl TokenManager {
             return;
         };
 
-        let raw = match std::fs::read_to_string(&path) {
+        let raw = match crate::modules::storage::read_to_string(&path) {
             Ok(raw) => raw,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
                 self.rate_limit_tracker.clear_model(account_id, &model_key);
@@ -7828,7 +7828,7 @@ impl TokenManager {
             let Ok(serialized) = serde_json::to_string_pretty(&content) else {
                 return;
             };
-            if let Err(error) = std::fs::write(&path, serialized) {
+            if let Err(error) = crate::modules::storage::write(&path, serialized) {
                 tracing::debug!("Failed to clear live limit for {}: {}", account_id, error);
                 return;
             }
@@ -9095,7 +9095,7 @@ impl TokenManager {
             return discovered;
         }
         let (valid_in_index, _) = Self::read_accounts_index_sets(&data_dir);
-        let Ok(entries) = std::fs::read_dir(&accounts_dir) else {
+        let Ok(entries) = crate::modules::storage::read_dir(&accounts_dir) else {
             return discovered;
         };
         for entry in entries.flatten() {
@@ -9175,7 +9175,7 @@ impl TokenManager {
             .data_dir
             .join("accounts")
             .join(format!("{}.json", account_id));
-        if !path.exists() {
+        if !crate::modules::storage::exists(&path) {
             return Err(format!("Account file not found: {:?}", path));
         }
 
@@ -9391,7 +9391,7 @@ mod tests {
             "created_at": now,
             "last_used": now
         });
-        std::fs::write(
+        crate::modules::storage::write(
             accounts_dir.join("acc-loc.json"),
             serde_json::to_string_pretty(&acc_json).unwrap(),
         )
@@ -9465,7 +9465,7 @@ mod tests {
             "created_at": now,
             "last_used": now
         });
-        std::fs::write(
+        crate::modules::storage::write(
             accounts_dir.join("acc1.json"),
             serde_json::to_string_pretty(&banned_json).unwrap(),
         )
@@ -9476,7 +9476,7 @@ mod tests {
             j["email"] = serde_json::Value::String("b@test.com".into());
             j
         };
-        std::fs::write(
+        crate::modules::storage::write(
             accounts_dir.join("acc2.json"),
             serde_json::to_string_pretty(&banned2).unwrap(),
         )
@@ -9496,7 +9496,7 @@ mod tests {
             "created_at": now,
             "last_used": now
         });
-        std::fs::write(
+        crate::modules::storage::write(
             accounts_dir.join("acc3.json"),
             serde_json::to_string_pretty(&disabled_json).unwrap(),
         )
@@ -9566,7 +9566,7 @@ mod tests {
             "created_at": now,
             "last_used": now
         });
-        std::fs::write(
+        crate::modules::storage::write(
             accounts_dir.join("acc1.json"),
             serde_json::to_string_pretty(&disabled_json).unwrap(),
         )
@@ -9718,7 +9718,7 @@ mod tests {
         let mut snapshot = weekly_quota_account(chrono::Utc::now().timestamp());
         snapshot["quota"]["quota_groups"][0]["buckets"][0]["remaining_fraction"] =
             serde_json::json!(0.0005);
-        std::fs::write(accounts.join("weekly-test.json"), snapshot.to_string()).unwrap();
+        crate::modules::storage::write(accounts.join("weekly-test.json"), snapshot.to_string()).unwrap();
         let manager = TokenManager::new(data_dir);
         manager.load_accounts().await.unwrap();
         assert!(
@@ -9757,7 +9757,7 @@ mod tests {
         let now = chrono::Utc::now().timestamp();
         let mut acc1 = weekly_quota_account(now);
         acc1["id"] = serde_json::json!("acc-1");
-        std::fs::write(accounts.join("acc-1.json"), acc1.to_string()).unwrap();
+        crate::modules::storage::write(accounts.join("acc-1.json"), acc1.to_string()).unwrap();
 
         let manager = TokenManager::new(data_dir.clone());
         let count = manager.load_accounts().await.unwrap();
@@ -9767,7 +9767,7 @@ mod tests {
         // 模拟磁盘写入新账号 acc-2
         let mut acc2 = weekly_quota_account(now);
         acc2["id"] = serde_json::json!("acc-2");
-        std::fs::write(accounts.join("acc-2.json"), acc2.to_string()).unwrap();
+        crate::modules::storage::write(accounts.join("acc-2.json"), acc2.to_string()).unwrap();
 
         // 重新加载：平滑同步，包含两账号
         let count2 = manager.load_accounts().await.unwrap();
@@ -9776,7 +9776,7 @@ mod tests {
         assert!(manager.tokens.contains_key("acc-2"));
 
         // 模拟磁盘删除 acc-1
-        std::fs::remove_file(accounts.join("acc-1.json")).unwrap();
+        crate::modules::storage::remove_file(accounts.join("acc-1.json")).unwrap();
 
         // 重新加载：acc-1 被安全剔除，acc-2 保留
         let count3 = manager.load_accounts().await.unwrap();
@@ -9977,7 +9977,7 @@ mod tests {
                 }
             }
         });
-        std::fs::write(
+        crate::modules::storage::write(
             &account_path,
             serde_json::to_string_pretty(&account_json).unwrap(),
         )
@@ -10036,7 +10036,7 @@ mod tests {
         disabled_json["proxy_disabled"] = serde_json::Value::Bool(true);
         disabled_json["proxy_disabled_reason"] = serde_json::Value::String("manual".to_string());
         disabled_json["proxy_disabled_at"] = serde_json::Value::Number(now.into());
-        std::fs::write(
+        crate::modules::storage::write(
             &account_path,
             serde_json::to_string_pretty(&disabled_json).unwrap(),
         )
@@ -10049,7 +10049,7 @@ mod tests {
         assert!(manager.preferred_account_id.read().await.is_none());
 
         disabled_json["proxy_disabled"] = serde_json::Value::Bool(false);
-        std::fs::write(
+        crate::modules::storage::write(
             &account_path,
             serde_json::to_string_pretty(&disabled_json).unwrap(),
         )
@@ -10086,7 +10086,7 @@ mod tests {
             "detected_at": chrono::Utc::now().timestamp(),
             "message": "QUOTA_EXHAUSTED; reset after 2h"
         });
-        std::fs::write(
+        crate::modules::storage::write(
             &account_path,
             serde_json::to_string_pretty(&serde_json::json!({
                 "id": account_id,
@@ -10102,7 +10102,7 @@ mod tests {
         manager.disable_account(account_id, "test").await.unwrap();
 
         let updated: serde_json::Value =
-            serde_json::from_str(&std::fs::read_to_string(&account_path).unwrap()).unwrap();
+            serde_json::from_str(&crate::modules::storage::read_to_string(&account_path).unwrap()).unwrap();
         assert_eq!(
             updated["live_limited_models"]["gemini-3-pro-image"],
             live_limit
@@ -10157,7 +10157,7 @@ mod tests {
         manager.load_single_account(&account_path).await.unwrap();
 
         let updated: serde_json::Value =
-            serde_json::from_str(&std::fs::read_to_string(&account_path).unwrap()).unwrap();
+            serde_json::from_str(&crate::modules::storage::read_to_string(&account_path).unwrap()).unwrap();
         assert_eq!(
             updated["live_limited_models"]["gemini-3-pro-image"],
             live_limit
@@ -10203,7 +10203,7 @@ mod tests {
         let account_id = "acc-short-limit";
         let model = "gemini-3-flash";
         let now = chrono::Utc::now().timestamp();
-        std::fs::write(
+        crate::modules::storage::write(
             accounts_dir.join(format!("{}.json", account_id)),
             serde_json::to_string_pretty(&serde_json::json!({
                 "id": account_id,
@@ -10261,7 +10261,7 @@ mod tests {
         std::fs::create_dir_all(&accounts_dir).unwrap();
         let account_id = "acc-concurrent";
         let account_path = accounts_dir.join(format!("{}.json", account_id));
-        std::fs::write(
+        crate::modules::storage::write(
             &account_path,
             serde_json::to_string_pretty(&serde_json::json!({
                 "id": account_id,
@@ -10287,7 +10287,7 @@ mod tests {
             .rate_limit_tracker
             .is_rate_limited(account_id, Some("gemini-3.1-flash-image")));
         let persisted: serde_json::Value =
-            serde_json::from_str(&std::fs::read_to_string(&account_path).unwrap()).unwrap();
+            serde_json::from_str(&crate::modules::storage::read_to_string(&account_path).unwrap()).unwrap();
         let flash_limit = &persisted["live_limited_models"]["gemini-3.1-flash-image"];
         assert_eq!(flash_limit["status"], 429);
         assert!(
@@ -10313,14 +10313,14 @@ mod tests {
         });
 
         let persisted: serde_json::Value =
-            serde_json::from_str(&std::fs::read_to_string(&account_path).unwrap()).unwrap();
+            serde_json::from_str(&crate::modules::storage::read_to_string(&account_path).unwrap()).unwrap();
         let limits = persisted["live_limited_models"].as_object().unwrap();
         assert!(limits.contains_key("gemini-3.1-flash-image"));
         assert!(limits.contains_key("gemini-3-pro-image"));
 
         manager.clear_persisted_live_limit(account_id, Some("gemini-3.1-flash-image-4k"));
         let persisted: serde_json::Value =
-            serde_json::from_str(&std::fs::read_to_string(&account_path).unwrap()).unwrap();
+            serde_json::from_str(&crate::modules::storage::read_to_string(&account_path).unwrap()).unwrap();
         let limits = persisted["live_limited_models"].as_object().unwrap();
         assert!(!limits.contains_key("gemini-3.1-flash-image"));
         assert!(limits.contains_key("gemini-3-pro-image"));
@@ -10342,7 +10342,7 @@ mod tests {
             });
         });
         let persisted: serde_json::Value =
-            serde_json::from_str(&std::fs::read_to_string(&account_path).unwrap()).unwrap();
+            serde_json::from_str(&crate::modules::storage::read_to_string(&account_path).unwrap()).unwrap();
         let disk_has_limit = persisted["live_limited_models"]
             .as_object()
             .unwrap()
@@ -10396,7 +10396,7 @@ mod tests {
                 "created_at": now,
                 "last_used": now
             });
-            std::fs::write(&account_path, serde_json::to_string_pretty(&json).unwrap()).unwrap();
+            crate::modules::storage::write(&account_path, serde_json::to_string_pretty(&json).unwrap()).unwrap();
         };
 
         // Two accounts in pool.
@@ -10458,7 +10458,7 @@ mod tests {
             "created_at": now,
             "last_used": now
         });
-        std::fs::write(
+        crate::modules::storage::write(
             &account_path,
             serde_json::to_string_pretty(&account_json).unwrap(),
         )
@@ -10509,7 +10509,7 @@ mod tests {
                 "created_at": now,
                 "last_used": now
             });
-            std::fs::write(&account_path, serde_json::to_string_pretty(&json).unwrap()).unwrap();
+            crate::modules::storage::write(&account_path, serde_json::to_string_pretty(&json).unwrap()).unwrap();
         };
 
         // Two accounts in pool. acc1 has higher quota -> should be selected and bound first.
@@ -10710,7 +10710,7 @@ mod tests {
                 "created_at": now,
                 "last_used": now
             });
-            std::fs::write(&account_path, serde_json::to_string_pretty(&json).unwrap()).unwrap();
+            crate::modules::storage::write(&account_path, serde_json::to_string_pretty(&json).unwrap()).unwrap();
             account_path
         };
 
@@ -11216,7 +11216,7 @@ mod tests {
         assert_eq!(select(&manager, "image_gen", None).await, "high");
         manager.rate_limit_tracker.clear("low");
         // A stale/failed disk candidate must not remove the lower-priority fallback.
-        std::fs::write(data_dir.join("accounts/low.json"), "invalid JSON").unwrap();
+        crate::modules::storage::write(data_dir.join("accounts/low.json"), "invalid JSON").unwrap();
         assert_eq!(select(&manager, "image_gen", None).await, "high");
     }
 
@@ -11779,12 +11779,12 @@ mod tests {
         ));
 
         // 写入虚拟的 account json 文件以防磁盘检查失败
-        std::fs::write(
+        crate::modules::storage::write(
             &token1.account_path,
             serde_json::json!({"disabled": false}).to_string(),
         )
         .unwrap();
-        std::fs::write(
+        crate::modules::storage::write(
             &token2.account_path,
             serde_json::json!({"disabled": false}).to_string(),
         )
@@ -11838,7 +11838,7 @@ mod tests {
             "accounts": [],
             "current_account_id": null
         });
-        std::fs::write(
+        crate::modules::storage::write(
             tmp_root.join("accounts.json"),
             serde_json::to_string_pretty(&empty_index).unwrap(),
         )
@@ -11872,7 +11872,7 @@ mod tests {
             "created_at": now,
             "last_used": now
         });
-        std::fs::write(
+        crate::modules::storage::write(
             accounts_dir.join(format!("{}.json", account_id)),
             serde_json::to_string_pretty(&account).unwrap(),
         )
@@ -11891,7 +11891,7 @@ mod tests {
             }],
             "current_account_id": null
         });
-        std::fs::write(
+        crate::modules::storage::write(
             tmp_root.join("accounts.json"),
             serde_json::to_string_pretty(&index).unwrap(),
         )
@@ -11984,7 +11984,7 @@ mod tests {
             model_access: None,
         };
 
-        std::fs::write(
+        crate::modules::storage::write(
             &token1.account_path,
             serde_json::json!({"disabled": false}).to_string(),
         )
@@ -12203,7 +12203,7 @@ mod tests {
             }
         });
 
-        std::fs::write(
+        crate::modules::storage::write(
             accounts_dir.join(format!("{}.json", account_id)),
             serde_json::to_string_pretty(&account_json).unwrap(),
         )
@@ -12257,8 +12257,8 @@ mod tests {
         let acc1_path = accounts_dir.join(format!("{}.json", acc1_id));
         let acc2_path = accounts_dir.join(format!("{}.json", acc2_id));
 
-        std::fs::write(&acc1_path, r#"{"disabled":false}"#).unwrap();
-        std::fs::write(&acc2_path, r#"{"disabled":false}"#).unwrap();
+        crate::modules::storage::write(&acc1_path, r#"{"disabled":false}"#).unwrap();
+        crate::modules::storage::write(&acc2_path, r#"{"disabled":false}"#).unwrap();
 
         let manager = TokenManager::new(temp_dir.path().to_path_buf());
 
@@ -12324,8 +12324,8 @@ mod tests {
         let acc1_path = accounts_dir.join(format!("{}.json", acc1_id));
         let acc2_path = accounts_dir.join(format!("{}.json", acc2_id));
 
-        std::fs::write(&acc1_path, r#"{"disabled":false}"#).unwrap();
-        std::fs::write(&acc2_path, r#"{"disabled":false}"#).unwrap();
+        crate::modules::storage::write(&acc1_path, r#"{"disabled":false}"#).unwrap();
+        crate::modules::storage::write(&acc2_path, r#"{"disabled":false}"#).unwrap();
 
         let manager = TokenManager::new(temp_dir.path().to_path_buf());
 
@@ -12414,8 +12414,8 @@ mod tests {
         let acc1_path = accounts_dir.join(format!("{}.json", acc1_id));
         let acc2_path = accounts_dir.join(format!("{}.json", acc2_id));
 
-        std::fs::write(&acc1_path, r#"{"disabled":false}"#).unwrap();
-        std::fs::write(&acc2_path, r#"{"disabled":false}"#).unwrap();
+        crate::modules::storage::write(&acc1_path, r#"{"disabled":false}"#).unwrap();
+        crate::modules::storage::write(&acc2_path, r#"{"disabled":false}"#).unwrap();
 
         let manager = TokenManager::new(temp_dir.path().to_path_buf());
 
@@ -12477,7 +12477,7 @@ mod tests {
 
         // 模拟账号被踢出内存调度池且磁盘标记 banned
         manager.remove_account(acc1_id);
-        std::fs::write(&acc1_path, r#"{"disabled":false,"banned":true}"#).unwrap();
+        crate::modules::storage::write(&acc1_path, r#"{"disabled":false,"banned":true}"#).unwrap();
 
         let (_token2, _project_id2, email2, selected_id2, _wait2) = manager
             .get_token_filtered(
@@ -12517,8 +12517,8 @@ mod tests {
         let acc1_path = accounts_dir.join(format!("{}.json", acc1_id));
         let acc2_path = accounts_dir.join(format!("{}.json", acc2_id));
 
-        std::fs::write(&acc1_path, r#"{"disabled":false}"#).unwrap();
-        std::fs::write(&acc2_path, r#"{"disabled":false}"#).unwrap();
+        crate::modules::storage::write(&acc1_path, r#"{"disabled":false}"#).unwrap();
+        crate::modules::storage::write(&acc2_path, r#"{"disabled":false}"#).unwrap();
 
         let manager = TokenManager::new(temp_dir.path().to_path_buf());
 
@@ -12581,8 +12581,8 @@ mod tests {
         let acc1_path = accounts_dir.join(format!("{}.json", acc1_id));
         let acc2_path = accounts_dir.join(format!("{}.json", acc2_id));
 
-        std::fs::write(&acc1_path, r#"{"disabled":false}"#).unwrap();
-        std::fs::write(&acc2_path, r#"{"disabled":false}"#).unwrap();
+        crate::modules::storage::write(&acc1_path, r#"{"disabled":false}"#).unwrap();
+        crate::modules::storage::write(&acc2_path, r#"{"disabled":false}"#).unwrap();
 
         let manager = TokenManager::new(temp_dir.path().to_path_buf());
         manager
@@ -12695,7 +12695,7 @@ mod tests {
 
         for id in [acc_bound_51, acc_low_49, acc_busy_82] {
             let p = accounts_dir.join(format!("{}.json", id));
-            std::fs::write(&p, r#"{"disabled":false}"#).unwrap();
+            crate::modules::storage::write(&p, r#"{"disabled":false}"#).unwrap();
         }
 
         let manager = TokenManager::new(temp_dir.path().to_path_buf());
@@ -12772,8 +12772,8 @@ mod tests {
         let acc1_path = accounts_dir.join(format!("{}.json", acc1_id));
         let acc2_path = accounts_dir.join(format!("{}.json", acc2_id));
 
-        std::fs::write(&acc1_path, r#"{"disabled":false}"#).unwrap();
-        std::fs::write(&acc2_path, r#"{"disabled":false}"#).unwrap();
+        crate::modules::storage::write(&acc1_path, r#"{"disabled":false}"#).unwrap();
+        crate::modules::storage::write(&acc2_path, r#"{"disabled":false}"#).unwrap();
 
         let manager = TokenManager::new(temp_dir.path().to_path_buf());
         manager
@@ -12880,8 +12880,8 @@ mod tests {
         let acc1_path = accounts_dir.join(format!("{}.json", acc1_id));
         let acc2_path = accounts_dir.join(format!("{}.json", acc2_id));
 
-        std::fs::write(&acc1_path, r#"{"disabled":false}"#).unwrap();
-        std::fs::write(&acc2_path, r#"{"disabled":false}"#).unwrap();
+        crate::modules::storage::write(&acc1_path, r#"{"disabled":false}"#).unwrap();
+        crate::modules::storage::write(&acc2_path, r#"{"disabled":false}"#).unwrap();
 
         let manager = TokenManager::new(temp_dir.path().to_path_buf());
 
@@ -12949,8 +12949,8 @@ mod tests {
         let pref_path = accounts_dir.join(format!("{}.json", acc_pref_id));
         let alt_path = accounts_dir.join(format!("{}.json", acc_alt_id));
 
-        std::fs::write(&pref_path, r#"{"disabled":false}"#).unwrap();
-        std::fs::write(&alt_path, r#"{"disabled":false}"#).unwrap();
+        crate::modules::storage::write(&pref_path, r#"{"disabled":false}"#).unwrap();
+        crate::modules::storage::write(&alt_path, r#"{"disabled":false}"#).unwrap();
 
         let manager = TokenManager::new(temp_dir.path().to_path_buf());
 
@@ -13024,12 +13024,12 @@ mod tests {
         token_b.model_quotas = quotas_b;
         token_b.weekly_reset_time = Some(now_ts + 432_000); // 5 天后
 
-        std::fs::write(
+        crate::modules::storage::write(
             temp_dir.path().join("acc_expiring.json"),
             r#"{"disabled":false}"#,
         )
         .unwrap();
-        std::fs::write(
+        crate::modules::storage::write(
             temp_dir.path().join("acc_distant.json"),
             r#"{"disabled":false}"#,
         )
@@ -13083,12 +13083,12 @@ mod tests {
         token_b.model_quotas = quotas_b;
         token_b.weekly_reset_time = Some(now_ts + 28800); // 8 小时后
 
-        std::fs::write(
+        crate::modules::storage::write(
             temp_dir.path().join("acc_sooner.json"),
             r#"{"disabled":false}"#,
         )
         .unwrap();
-        std::fs::write(
+        crate::modules::storage::write(
             temp_dir.path().join("acc_later.json"),
             r#"{"disabled":false}"#,
         )
@@ -13140,12 +13140,12 @@ mod tests {
         token_b.model_quotas = quotas_b;
         token_b.weekly_reset_time = Some(now_ts + 518_400); // 6 天后
 
-        std::fs::write(
+        crate::modules::storage::write(
             temp_dir.path().join("acc_low.json"),
             r#"{"disabled":false}"#,
         )
         .unwrap();
-        std::fs::write(
+        crate::modules::storage::write(
             temp_dir.path().join("acc_high.json"),
             r#"{"disabled":false}"#,
         )
@@ -13199,12 +13199,12 @@ mod tests {
         token_b.model_quotas = quotas_b;
         token_b.weekly_reset_time = Some(now_ts + 432_000); // 5 天后
 
-        std::fs::write(
+        crate::modules::storage::write(
             temp_dir.path().join("acc_zero.json"),
             r#"{"disabled":false}"#,
         )
         .unwrap();
-        std::fs::write(
+        crate::modules::storage::write(
             temp_dir.path().join("acc_has.json"),
             r#"{"disabled":false}"#,
         )
@@ -13636,12 +13636,12 @@ mod tests {
         token_b.model_quotas = quotas_b;
         token_b.weekly_reset_time = Some(now_ts + 432_000); // 5 天后
 
-        std::fs::write(
+        crate::modules::storage::write(
             temp_dir.path().join("acc_depleted.json"),
             r#"{"disabled":false}"#,
         )
         .unwrap();
-        std::fs::write(
+        crate::modules::storage::write(
             temp_dir.path().join("acc_healthy.json"),
             r#"{"disabled":false}"#,
         )
@@ -13952,7 +13952,7 @@ mod tests {
             "am-account-model-cache-{}.json",
             uuid::Uuid::new_v4()
         ));
-        std::fs::write(&path, r#"{"quota":{"models":[{"name":"Model-A"}]}}"#).unwrap();
+        crate::modules::storage::write(&path, r#"{"quota":{"models":[{"name":"Model-A"}]}}"#).unwrap();
 
         let first =
             TokenManager::get_available_models_from_json(&path).expect("first parse must succeed");
@@ -13963,7 +13963,7 @@ mod tests {
         assert_eq!(first, second);
 
         // 内容变化（长度不同）：必须立即失效
-        std::fs::write(
+        crate::modules::storage::write(
             &path,
             r#"{"quota":{"models":[{"name":"Model-B"},{"name":"Model-C"}]}}"#,
         )
@@ -13972,7 +13972,7 @@ mod tests {
         assert!(third.contains("model-b") && third.contains("model-c"));
         assert!(!third.contains("model-a"));
 
-        let _ = std::fs::remove_file(&path);
+        let _ = crate::modules::storage::remove_file(&path);
     }
 
     #[tokio::test]
@@ -13986,12 +13986,12 @@ mod tests {
         let mut acc_valid = weekly_quota_account(now);
         acc_valid["id"] = serde_json::json!("acc-valid-1");
         acc_valid["email"] = serde_json::json!("valid@example.com");
-        std::fs::write(accounts_dir.join("acc-valid-1.json"), acc_valid.to_string()).unwrap();
+        crate::modules::storage::write(accounts_dir.join("acc-valid-1.json"), acc_valid.to_string()).unwrap();
 
         let mut acc_orphan = weekly_quota_account(now);
         acc_orphan["id"] = serde_json::json!("acc-orphan-ghost");
         acc_orphan["email"] = serde_json::json!("orphan@example.com");
-        std::fs::write(
+        crate::modules::storage::write(
             accounts_dir.join("acc-orphan-ghost.json"),
             acc_orphan.to_string(),
         )
@@ -14013,7 +14013,7 @@ mod tests {
             ],
             "current_account_id": "acc-valid-1"
         });
-        std::fs::write(temp_dir.join("accounts.json"), index_json.to_string()).unwrap();
+        crate::modules::storage::write(temp_dir.join("accounts.json"), index_json.to_string()).unwrap();
 
         let manager = TokenManager::new(temp_dir.clone());
         let count = manager.load_accounts().await.unwrap();
@@ -14051,12 +14051,12 @@ mod tests {
 
         let acc1_path = temp_dir.path().join("acc1.json");
         let acc2_path = temp_dir.path().join("acc2.json");
-        std::fs::write(
+        crate::modules::storage::write(
             &acc1_path,
             serde_json::json!({"disabled": false}).to_string(),
         )
         .unwrap();
-        std::fs::write(
+        crate::modules::storage::write(
             &acc2_path,
             serde_json::json!({"disabled": false}).to_string(),
         )
@@ -14133,8 +14133,8 @@ mod tests {
         let temp_dir = tempfile::tempdir().unwrap();
         let acc1_file = temp_dir.path().join("acc1.json");
         let acc2_file = temp_dir.path().join("acc2.json");
-        std::fs::write(&acc1_file, r#"{"disabled": false}"#).unwrap();
-        std::fs::write(&acc2_file, r#"{"disabled": false}"#).unwrap();
+        crate::modules::storage::write(&acc1_file, r#"{"disabled": false}"#).unwrap();
+        crate::modules::storage::write(&acc2_file, r#"{"disabled": false}"#).unwrap();
 
         let manager = TokenManager::new(temp_dir.path().to_path_buf());
         let target_model = "claude-opus-5-5-high";
@@ -14200,8 +14200,8 @@ mod tests {
 
         let acc1_file = temp_dir.path().join("acc1.json");
         let acc2_file = temp_dir.path().join("acc2.json");
-        std::fs::write(&acc1_file, r#"{"disabled": false}"#).unwrap();
-        std::fs::write(&acc2_file, r#"{"disabled": false}"#).unwrap();
+        crate::modules::storage::write(&acc1_file, r#"{"disabled": false}"#).unwrap();
+        crate::modules::storage::write(&acc2_file, r#"{"disabled": false}"#).unwrap();
 
         let now_ts = chrono::Utc::now().timestamp();
 
@@ -14858,8 +14858,8 @@ mod tests {
 
         let acc_personal_file = temp_dir.path().join("acc_personal.json");
         let acc_pool_file = temp_dir.path().join("acc_pool.json");
-        std::fs::write(&acc_personal_file, r#"{"disabled": false}"#).unwrap();
-        std::fs::write(&acc_pool_file, r#"{"disabled": false}"#).unwrap();
+        crate::modules::storage::write(&acc_personal_file, r#"{"disabled": false}"#).unwrap();
+        crate::modules::storage::write(&acc_pool_file, r#"{"disabled": false}"#).unwrap();
 
         let claude_model = "claude-sonnet-4-6";
         let gemini_model = "gemini-3.1-pro-high";
@@ -14954,8 +14954,8 @@ mod tests {
 
         let acc_ultra_file = temp_dir.path().join("acc_ultra.json");
         let acc_pro_file = temp_dir.path().join("acc_pro.json");
-        std::fs::write(&acc_ultra_file, r#"{"disabled": false}"#).unwrap();
-        std::fs::write(&acc_pro_file, r#"{"disabled": false}"#).unwrap();
+        crate::modules::storage::write(&acc_ultra_file, r#"{"disabled": false}"#).unwrap();
+        crate::modules::storage::write(&acc_pro_file, r#"{"disabled": false}"#).unwrap();
 
         let argon_high = "gemini-4-argon-high";
         let flash_high = "gemini-3.8-flash-high";
@@ -15121,7 +15121,7 @@ mod tests {
             "last_used": now
         });
 
-        std::fs::write(
+        crate::modules::storage::write(
             accounts_dir.join("acc_pro_hydrogen.json"),
             serde_json::to_string_pretty(&pro_json).unwrap(),
         )
@@ -15219,7 +15219,7 @@ mod tests {
             "last_used": now
         });
 
-        std::fs::write(
+        crate::modules::storage::write(
             accounts_dir.join("acc_ultra_only_3x.json"),
             serde_json::to_string_pretty(&ultra_json).unwrap(),
         )
@@ -15291,7 +15291,7 @@ mod tests {
             "last_used": now
         });
 
-        std::fs::write(
+        crate::modules::storage::write(
             accounts_dir.join("acc_free_only_3x.json"),
             serde_json::to_string_pretty(&free_json).unwrap(),
         )
@@ -15559,7 +15559,7 @@ mod tests {
                 ]
             }
         });
-        std::fs::write(
+        crate::modules::storage::write(
             accounts_dir.join("acc-disabled-h2.json"),
             acc_disabled.to_string(),
         )
@@ -15575,9 +15575,9 @@ mod tests {
                 ]
             }
         });
-        std::fs::write(accounts_dir.join("acc-orphan.json"), acc_orphan.to_string()).unwrap();
+        crate::modules::storage::write(accounts_dir.join("acc-orphan.json"), acc_orphan.to_string()).unwrap();
 
-        std::fs::write(
+        crate::modules::storage::write(
             data_dir.join("accounts.json"),
             serde_json::json!({
                 "version": "2.0",
@@ -15879,12 +15879,12 @@ mod tests {
             "last_used": now
         });
 
-        std::fs::write(
+        crate::modules::storage::write(
             accounts_dir.join("acc_ultra_orch.json"),
             serde_json::to_string_pretty(&ultra_json).unwrap(),
         )
         .unwrap();
-        std::fs::write(
+        crate::modules::storage::write(
             accounts_dir.join("acc_pro_no_orch.json"),
             serde_json::to_string_pretty(&non_argon_pro_json).unwrap(),
         )
@@ -15963,12 +15963,12 @@ mod tests {
 
         let acc_a_path = accounts_dir.join("acc-a.json");
         let acc_b_path = accounts_dir.join("acc-b.json");
-        std::fs::write(
+        crate::modules::storage::write(
             &acc_a_path,
             r#"{"id":"acc-a","disabled":false,"proxy_disabled":false}"#,
         )
         .unwrap();
-        std::fs::write(
+        crate::modules::storage::write(
             &acc_b_path,
             r#"{"id":"acc-b","disabled":false,"proxy_disabled":false}"#,
         )
@@ -16044,12 +16044,12 @@ mod tests {
 
         let acc_a_path = accounts_dir.join("acc-a.json");
         let acc_b_path = accounts_dir.join("acc-b.json");
-        std::fs::write(
+        crate::modules::storage::write(
             &acc_a_path,
             r#"{"id":"acc-a","disabled":false,"proxy_disabled":false}"#,
         )
         .unwrap();
-        std::fs::write(
+        crate::modules::storage::write(
             &acc_b_path,
             r#"{"id":"acc-b","disabled":false,"proxy_disabled":false}"#,
         )
@@ -16348,12 +16348,12 @@ mod tests {
             "last_used": now
         });
 
-        std::fs::write(
+        crate::modules::storage::write(
             accounts_dir.join("acc-claude-only.json"),
             serde_json::to_string_pretty(&acc1_json).unwrap(),
         )
         .unwrap();
-        std::fs::write(
+        crate::modules::storage::write(
             accounts_dir.join("acc-gemini-only.json"),
             serde_json::to_string_pretty(&acc2_json).unwrap(),
         )

@@ -18,7 +18,7 @@ fn get_warmup_history_path() -> Result<PathBuf, String> {
 
 fn load_warmup_history() -> HashMap<String, i64> {
     match get_warmup_history_path() {
-        Ok(path) if path.exists() => match std::fs::read_to_string(&path) {
+        Ok(path) if crate::modules::storage::exists(&path) => match crate::modules::storage::read_to_string(&path) {
             Ok(content) => serde_json::from_str(&content).unwrap_or_default(),
             Err(_) => HashMap::new(),
         },

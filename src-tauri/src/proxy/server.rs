@@ -632,6 +632,27 @@ impl AxumServer {
         crate::proxy::upstream::business::install_pool_recovery(token_manager.clone());
         // [GravitexAI] 定时自动测活（失败自动停用、测通自动启用）
         crate::proxy::account_ops::install(token_manager.clone(), port);
+        // [GravitexAI] MySQL 存储：其他机器改了账号时，本机调度器重新加载这个号
+        if crate::modules::storage::mysql_enabled() {
+            let tm = token_manager.clone();
+            let rt = tokio::runtime::Handle::current();
+            crate::modules::storage::on_remote_change(move |key| {
+                let Some(id) = key
+                    .strip_prefix("accounts/")
+                    .and_then(|f| f.strip_suffix(".json"))
+                    .map(str::to_string)
+                else {
+                    return;
+                };
+                let tm = tm.clone();
+                rt.spawn(async move {
+                    match tm.reload_account(&id).await {
+                        Ok(()) => tracing::info!("[Storage] reloaded account {} changed by another node", id),
+                        Err(e) => tracing::info!("[Storage] account {} changed by another node: {}", id, e),
+                    }
+                });
+            });
+        }
 
         let state = AppState {
             token_manager: token_manager.clone(),

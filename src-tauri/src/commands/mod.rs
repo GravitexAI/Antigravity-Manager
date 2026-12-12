@@ -1084,14 +1084,14 @@ fn validate_user_json_path(path: &str, must_exist: bool) -> Result<PathBuf, Stri
 #[tauri::command]
 pub async fn save_text_file(path: String, content: String) -> Result<(), String> {
     let path = validate_user_json_path(&path, false)?;
-    std::fs::write(&path, content).map_err(|e| format!("写入文件失败: {}", e))
+    crate::modules::storage::write(&path, content).map_err(|e| format!("写入文件失败: {}", e))
 }
 
 /// 读取文本文件 (绕过前端 Scope 限制)
 #[tauri::command]
 pub async fn read_text_file(path: String) -> Result<String, String> {
     let path = validate_user_json_path(&path, true)?;
-    std::fs::read_to_string(&path).map_err(|e| format!("读取文件失败: {}", e))
+    crate::modules::storage::read_to_string(&path).map_err(|e| format!("读取文件失败: {}", e))
 }
 
 /// 清理日志缓存
@@ -1274,7 +1274,7 @@ pub async fn migrate_data_dir(new_path: String, clean_source: bool) -> Result<()
         if let Some(parent) = pointer_file.parent() {
             let _ = std::fs::create_dir_all(parent);
         }
-        std::fs::write(&pointer_file, target_dir.to_string_lossy().trim())
+        crate::modules::storage::write(&pointer_file, target_dir.to_string_lossy().trim())
             .map_err(|e| format!("保存数据目录配置失败: {}", e))?;
     } else {
         return Err("无法获取系统配置目录以保存数据指针".to_string());
@@ -1786,12 +1786,12 @@ pub async fn update_account_label(account_id: String, label: String) -> Result<(
         .join("accounts")
         .join(format!("{}.json", account_id));
 
-    if !account_path.exists() {
+    if !crate::modules::storage::exists(&account_path) {
         return Err(format!("账号文件不存在: {}", account_id));
     }
 
     let content =
-        std::fs::read_to_string(&account_path).map_err(|e| format!("读取账号文件失败: {}", e))?;
+        crate::modules::storage::read_to_string(&account_path).map_err(|e| format!("读取账号文件失败: {}", e))?;
 
     let mut account_json: serde_json::Value =
         serde_json::from_str(&content).map_err(|e| format!("解析账号文件失败: {}", e))?;
@@ -1809,7 +1809,7 @@ pub async fn update_account_label(account_id: String, label: String) -> Result<(
     // 3. 保存到磁盘
     let json_str = serde_json::to_string_pretty(&account_json)
         .map_err(|e| format!("序列化账号数据失败: {}", e))?;
-    std::fs::write(&account_path, json_str).map_err(|e| format!("写入账号文件失败: {}", e))?;
+    crate::modules::storage::write(&account_path, json_str).map_err(|e| format!("写入账号文件失败: {}", e))?;
 
     modules::logger::log_info(&format!(
         "账号标签已更新: {} ({})",
@@ -1838,12 +1838,12 @@ pub async fn update_account_model_access(
         .join("accounts")
         .join(format!("{}.json", account_id));
 
-    if !account_path.exists() {
+    if !crate::modules::storage::exists(&account_path) {
         return Err(format!("账号文件不存在: {}", account_id));
     }
 
     let content =
-        std::fs::read_to_string(&account_path).map_err(|e| format!("读取账号文件失败: {}", e))?;
+        crate::modules::storage::read_to_string(&account_path).map_err(|e| format!("读取账号文件失败: {}", e))?;
 
     let mut account_json: serde_json::Value =
         serde_json::from_str(&content).map_err(|e| format!("解析账号文件失败: {}", e))?;
@@ -1862,7 +1862,7 @@ pub async fn update_account_model_access(
     // 3. 保存到磁盘
     let json_str = serde_json::to_string_pretty(&account_json)
         .map_err(|e| format!("序列化账号数据失败: {}", e))?;
-    std::fs::write(&account_path, json_str).map_err(|e| format!("写入账号文件失败: {}", e))?;
+    crate::modules::storage::write(&account_path, json_str).map_err(|e| format!("写入账号文件失败: {}", e))?;
 
     // 4. 通知 TokenManager 重新加载该账号
     crate::proxy::server::trigger_account_reload(&account_id);

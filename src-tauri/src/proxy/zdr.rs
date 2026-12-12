@@ -59,7 +59,7 @@ fn zdr_path() -> Option<PathBuf> {
 
 fn load_ids() -> Vec<String> {
     zdr_path()
-        .and_then(|path| std::fs::read_to_string(path).ok())
+        .and_then(|path| crate::modules::storage::read_to_string(path).ok())
         .and_then(|raw| serde_json::from_str::<Vec<String>>(&raw).ok())
         .unwrap_or_default()
         .into_iter()
@@ -70,7 +70,7 @@ fn load_ids() -> Vec<String> {
 fn persist_ids(ids: &[String]) -> Result<(), String> {
     let path = zdr_path().ok_or("data dir unavailable")?;
     let raw = serde_json::to_string_pretty(ids).map_err(|e| e.to_string())?;
-    std::fs::write(path, raw).map_err(|e| format!("failed to write {}: {}", ZDR_FILE, e))
+    crate::modules::storage::write(path, raw).map_err(|e| format!("failed to write {}: {}", ZDR_FILE, e))
 }
 
 fn tenant_hash(token_id: &str) -> String {

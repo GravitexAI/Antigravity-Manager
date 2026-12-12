@@ -11,7 +11,34 @@ const LEGACY_FIXED_NONCE: &[u8; 12] = b"antigravsalt";
 const ENCRYPTED_PREFIX: &str = "ag_enc_";
 const ENCRYPTED_V2_PREFIX: &str = "ag_enc_v2_";
 
+// [GravitexAI] 集群：配了 AGM_STORAGE_KEY 时所有机器用同一把密钥加密（本机机器码各不相同，
+// 别的机器解不开）；解密时先试共享密钥，失败再用本机机器码密钥，兼容旧数据
+thread_local! {
+    static FORCE_MACHINE_KEY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+fn shared_key() -> Option<[u8; 32]> {
+    let secret = std::env::var("AGM_STORAGE_KEY").ok()?;
+    let secret = secret.trim();
+    if secret.len() < 16 {
+        return None;
+    }
+    let hash = sha2::Sha256::digest(format!("agm-config:{}", secret).as_bytes());
+    let mut key = [0u8; 32];
+    key.copy_from_slice(&hash);
+    Some(key)
+}
+
 fn get_encryption_key() -> [u8; 32] {
+    if !FORCE_MACHINE_KEY.with(|f| f.get()) {
+        if let Some(key) = shared_key() {
+            return key;
+        }
+    }
+    machine_encryption_key()
+}
+
+fn machine_encryption_key() -> [u8; 32] {
     #[cfg(not(target_os = "android"))]
     let device_id = machine_uid::get().unwrap_or_else(|_| "default".to_string());
 
@@ -157,6 +184,20 @@ fn decrypt_string_v2(encrypted: &str) -> Result<String, String> {
 }
 
 pub fn decrypt_string(encrypted: &str) -> Result<String, String> {
+    match decrypt_string_with_current_key(encrypted) {
+        Ok(v) => Ok(v),
+        Err(e) if shared_key().is_some() => {
+            // 共享密钥解不开：可能是启用共享密钥之前用本机机器码加密的旧数据
+            FORCE_MACHINE_KEY.with(|f| f.set(true));
+            let fallback = decrypt_string_with_current_key(encrypted);
+            FORCE_MACHINE_KEY.with(|f| f.set(false));
+            fallback.map_err(|_| e)
+        }
+        Err(e) => Err(e),
+    }
+}
+
+fn decrypt_string_with_current_key(encrypted: &str) -> Result<String, String> {
     if encrypted.starts_with(ENCRYPTED_V2_PREFIX) {
         decrypt_string_v2(&encrypted[ENCRYPTED_V2_PREFIX.len()..])
     } else if encrypted.starts_with(ENCRYPTED_PREFIX) {
@@ -169,6 +210,28 @@ pub fn decrypt_string(encrypted: &str) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_shared_key_falls_back_to_machine_key() {
+        // 启用共享密钥前用机器码加密的旧值，启用后仍能解开；新加密的值用共享密钥
+        FORCE_MACHINE_KEY.with(|f| f.set(true));
+        let old = encrypt_string("legacy-proxy-pass").unwrap();
+        FORCE_MACHINE_KEY.with(|f| f.set(false));
+        #[allow(unused_unsafe)]
+        unsafe {
+            std::env::set_var("AGM_STORAGE_KEY", "unit-test-shared-key-0123456789");
+        }
+        assert_eq!(decrypt_string(&old).unwrap(), "legacy-proxy-pass");
+        let new = encrypt_string("new-pass").unwrap();
+        assert_eq!(decrypt_string(&new).unwrap(), "new-pass");
+        FORCE_MACHINE_KEY.with(|f| f.set(true));
+        assert!(decrypt_string_with_current_key(&new).is_err());
+        FORCE_MACHINE_KEY.with(|f| f.set(false));
+        #[allow(unused_unsafe)]
+        unsafe {
+            std::env::remove_var("AGM_STORAGE_KEY");
+        }
+    }
 
     #[test]
     fn test_encrypt_decrypt_cycle() {

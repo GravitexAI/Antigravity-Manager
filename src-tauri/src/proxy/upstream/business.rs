@@ -75,7 +75,7 @@ fn load_routes() -> HashMap<String, BusinessRoute> {
     let Some(path) = routes_path() else {
         return HashMap::new();
     };
-    match std::fs::read_to_string(&path) {
+    match crate::modules::storage::read_to_string(&path) {
         Ok(raw) => serde_json::from_str(&raw).unwrap_or_else(|e| {
             tracing::warn!("[Business] Failed to parse {}: {}", path.display(), e);
             HashMap::new()
@@ -88,7 +88,7 @@ fn persist_routes(routes: &HashMap<String, BusinessRoute>) -> Result<(), String>
     let path = routes_path().ok_or("data dir unavailable")?;
     let tmp = path.with_extension("json.tmp");
     let raw = serde_json::to_string_pretty(routes).map_err(|e| e.to_string())?;
-    std::fs::write(&tmp, raw).map_err(|e| e.to_string())?;
+    crate::modules::storage::write(&tmp, raw).map_err(|e| e.to_string())?;
     std::fs::rename(&tmp, &path).map_err(|e| e.to_string())
 }
 
@@ -354,7 +354,7 @@ fn projects_path() -> Option<PathBuf> {
 
 fn stored_projects() -> Vec<String> {
     projects_path()
-        .and_then(|p| std::fs::read_to_string(p).ok())
+        .and_then(|p| crate::modules::storage::read_to_string(p).ok())
         .and_then(|raw| serde_json::from_str(&raw).ok())
         .unwrap_or_default()
 }
@@ -382,7 +382,7 @@ fn remember_project(project: &str) {
         let tmp = path.with_extension("json.tmp");
         let ok = serde_json::to_string_pretty(&projects)
             .map_err(|e| e.to_string())
-            .and_then(|raw| std::fs::write(&tmp, raw).map_err(|e| e.to_string()))
+            .and_then(|raw| crate::modules::storage::write(&tmp, raw).map_err(|e| e.to_string()))
             .and_then(|_| std::fs::rename(&tmp, &path).map_err(|e| e.to_string()));
         if let Err(e) = ok {
             tracing::warn!("[Business] Failed to remember project {}: {}", project, e);
@@ -717,7 +717,7 @@ fn pool_limits_path() -> Option<PathBuf> {
 
 fn manual_pool_limits() -> HashMap<String, f64> {
     pool_limits_path()
-        .and_then(|path| std::fs::read_to_string(path).ok())
+        .and_then(|path| crate::modules::storage::read_to_string(path).ok())
         .and_then(|raw| serde_json::from_str(&raw).ok())
         .unwrap_or_default()
 }
@@ -735,7 +735,7 @@ pub async fn admin_set_pool_limit(
     };
     let path = pool_limits_path().ok_or_else(|| fail("data dir unavailable".to_string()))?;
     let raw = serde_json::to_string_pretty(&limits).map_err(|e| fail(e.to_string()))?;
-    std::fs::write(path, raw).map_err(|e| fail(e.to_string()))?;
+    crate::modules::storage::write(path, raw).map_err(|e| fail(e.to_string()))?;
     // 让列表马上看到新上限
     lock_usage_cache(&POOLED_USAGE_CACHE)
         .ready
@@ -1081,7 +1081,7 @@ fn pool_exhausted_path() -> Option<PathBuf> {
 
 fn load_pool_exhausted() -> HashMap<String, i64> {
     pool_exhausted_path()
-        .and_then(|path| std::fs::read_to_string(path).ok())
+        .and_then(|path| crate::modules::storage::read_to_string(path).ok())
         .and_then(|raw| serde_json::from_str(&raw).ok())
         .unwrap_or_default()
 }
@@ -1091,7 +1091,7 @@ fn persist_pool_exhausted(pending: &HashMap<String, i64>) {
         return;
     };
     if let Ok(raw) = serde_json::to_string_pretty(pending) {
-        if let Err(e) = std::fs::write(path, raw) {
+        if let Err(e) = crate::modules::storage::write(path, raw) {
             tracing::warn!("[Business] Failed to persist {}: {}", POOL_EXHAUSTED_FILE, e);
         }
     }

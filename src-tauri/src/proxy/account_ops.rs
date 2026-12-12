@@ -28,7 +28,7 @@ fn data_file(name: &str) -> Option<PathBuf> {
 
 fn read_json<T: for<'de> Deserialize<'de> + Default>(name: &str) -> T {
     data_file(name)
-        .and_then(|p| std::fs::read_to_string(p).ok())
+        .and_then(|p| crate::modules::storage::read_to_string(p).ok())
         .and_then(|raw| serde_json::from_str(&raw).ok())
         .unwrap_or_default()
 }
@@ -39,7 +39,7 @@ fn write_json<T: Serialize>(name: &str, value: &T) {
     };
     match serde_json::to_string_pretty(value) {
         Ok(raw) => {
-            if let Err(e) = std::fs::write(path, raw) {
+            if let Err(e) = crate::modules::storage::write(path, raw) {
                 tracing::warn!("[AccountOps] Failed to write {}: {}", name, e);
             }
         }

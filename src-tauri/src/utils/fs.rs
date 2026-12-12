@@ -158,6 +158,10 @@ fn write_atomic_inner(
 /// 3. Replace target file via atomic rename (`MoveFileExW` with `MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH` on Windows, `fs::rename` on POSIX).
 /// 4. If any step fails, remove the temporary file.
 pub fn write_atomic<P: AsRef<Path>>(target_path: P, content: &[u8]) -> Result<(), String> {
+    // [GravitexAI] MySQL 托管的文件（账号、配置等）写库，不落盘
+    if crate::modules::storage::is_managed(target_path.as_ref()) {
+        return crate::modules::storage::write(target_path.as_ref(), content).map_err(|e| e.to_string());
+    }
     write_atomic_inner(target_path.as_ref(), content, Some(0o600))
 }
 
@@ -168,6 +172,9 @@ pub fn write_atomic_restricted<P: AsRef<Path>>(
     content: &[u8],
     unix_mode: u32,
 ) -> Result<(), String> {
+    if crate::modules::storage::is_managed(target_path.as_ref()) {
+        return crate::modules::storage::write(target_path.as_ref(), content).map_err(|e| e.to_string());
+    }
     write_atomic_inner(target_path.as_ref(), content, Some(unix_mode))
 }
 

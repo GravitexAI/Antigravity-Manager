@@ -51,14 +51,14 @@ fn file_path() -> Option<std::path::PathBuf> {
 
 fn load() -> OperatorAuth {
     file_path()
-        .and_then(|p| std::fs::read_to_string(p).ok())
+        .and_then(|p| crate::modules::storage::read_to_string(p).ok())
         .and_then(|s| serde_json::from_str(&s).ok())
         .unwrap_or_default()
 }
 
 fn persist(auth: &OperatorAuth) -> Result<(), String> {
     let path = file_path().ok_or("data dir unavailable")?;
-    std::fs::write(&path, serde_json::to_string_pretty(auth).unwrap_or_default())
+    crate::modules::storage::write(&path, serde_json::to_string_pretty(auth).unwrap_or_default())
         .map_err(|e| e.to_string())
 }
 
