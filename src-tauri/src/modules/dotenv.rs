@@ -1,4 +1,5 @@
-//! [GravitexAI] 启动时加载 `.env`：先找程序所在目录，再找当前目录。
+//! [GravitexAI] 启动时加载 `.env`：依次找程序所在目录、当前目录、当前目录的上一级（本地开发）。
+//! 同一个变量以先找到的为准。
 //! 格式：`KEY=VALUE`，`#` 开头为注释，值两边的单/双引号会去掉；已存在的环境变量不覆盖。
 
 use std::path::{Path, PathBuf};
@@ -9,9 +10,11 @@ pub fn load_beside_executable() {
         candidates.push(dir.join(".env"));
     }
     if let Ok(cwd) = std::env::current_dir() {
-        let p = cwd.join(".env");
-        if !candidates.contains(&p) {
-            candidates.push(p);
+        // 本地开发（npm run tauri dev）时当前目录是 src-tauri，.env 放在仓库根目录
+        for p in [cwd.join(".env"), cwd.join("..").join(".env")] {
+            if !candidates.contains(&p) {
+                candidates.push(p);
+            }
         }
     }
     for path in candidates {
