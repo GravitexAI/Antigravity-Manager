@@ -564,6 +564,9 @@ pub struct PooledUsage {
     pub remaining_percent: f64,
     pub window_start: i64,
     pub window_end: i64,
+    /// [GravitexAI] 上限来源：manual（管理员手填）/ monitoring（Google 监控）/ unknown（读不到）
+    #[serde(default)]
+    pub limit_source: String,
 }
 
 fn pooled_metric_infix(tier: &str) -> &'static str {
@@ -628,30 +631,93 @@ fn window_start_of(body: &Value) -> i64 {
 
 /// 把监控接口的用量、上限两条序列合成美元和剩余比例。
 pub fn pooled_usage_from_series(usage: &Value, limit: &Value) -> Option<PooledUsage> {
-    let used_units = gauge_units(usage)?;
     let limit_units = gauge_units(limit)?;
     if limit_units <= 0 {
         return None;
     }
-    let used_usd = round_cents(used_units as f64);
-    let limit_usd = round_cents(limit_units as f64);
-    let remaining_usd = round_cents((limit_units - used_units).max(0) as f64);
-    let remaining_percent =
-        ((limit_units - used_units).max(0) as f64 / limit_units as f64 * 1000.0).round() / 10.0;
-    let window_start = window_start_of(usage);
-    let window_end = if window_start > 0 {
-        window_start + 7 * 24 * 3600
-    } else {
-        0
+    Some(pooled_usage_from_units(
+        gauge_units(usage)?,
+        window_start_of(usage),
+        Some(limit_units),
+        "monitoring",
+    ))
+}
+
+/// 按数值组装。limit 为 None 时只报已用量（上限未知）。
+fn pooled_usage_from_units(
+    used_units: i64,
+    window_start: i64,
+    limit_units: Option<i64>,
+    limit_source: &str,
+) -> PooledUsage {
+    let limit_units = limit_units.filter(|l| *l > 0);
+    let (limit_usd, remaining_usd, remaining_percent) = match limit_units {
+        Some(limit) => (
+            round_cents(limit as f64),
+            round_cents((limit - used_units).max(0) as f64),
+            ((limit - used_units).max(0) as f64 / limit as f64 * 1000.0).round() / 10.0,
+        ),
+        None => (0.0, 0.0, 0.0),
     };
-    Some(PooledUsage {
-        used_usd,
+    PooledUsage {
+        used_usd: round_cents(used_units as f64),
         limit_usd,
         remaining_usd,
         remaining_percent,
         window_start,
-        window_end,
-    })
+        window_end: if window_start > 0 {
+            window_start + 7 * 24 * 3600
+        } else {
+            0
+        },
+        limit_source: if limit_units.is_some() {
+            limit_source.to_string()
+        } else {
+            "unknown".to_string()
+        },
+    }
+}
+
+// ===== [GravitexAI] 周额度上限手动设置 =====
+//
+// Google 监控的 limit 指标只在额度被检查到快用完时才写点（12-11 实测只在额度池用完那半小时有点），
+// 组织加席位后上限变了（187.5 → 225，Plus 每席位 37.5 美元/周）也不会更新。
+// 读不到或不准时，管理员在界面上按项目手填上限，手填优先。存 pool_limits.json。
+
+const POOL_LIMITS_FILE: &str = "pool_limits.json";
+
+fn pool_limits_path() -> Option<PathBuf> {
+    crate::modules::account::get_data_dir()
+        .ok()
+        .map(|dir| dir.join(POOL_LIMITS_FILE))
+}
+
+fn manual_pool_limits() -> HashMap<String, f64> {
+    pool_limits_path()
+        .and_then(|path| std::fs::read_to_string(path).ok())
+        .and_then(|raw| serde_json::from_str(&raw).ok())
+        .unwrap_or_default()
+}
+
+/// `POST /api/business-projects/:project/limit`，body `{"limit_usd": 225}`；0 或 null 清除手填
+pub async fn admin_set_pool_limit(
+    Path(project): Path<String>,
+    Json(payload): Json<Value>,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let fail = |e: String| (StatusCode::BAD_REQUEST, Json(serde_json::json!({ "error": e })));
+    let mut limits = manual_pool_limits();
+    match payload.get("limit_usd").and_then(|v| v.as_f64()).filter(|v| *v > 0.0) {
+        Some(usd) => limits.insert(project.clone(), usd),
+        None => limits.remove(&project),
+    };
+    let path = pool_limits_path().ok_or_else(|| fail("data dir unavailable".to_string()))?;
+    let raw = serde_json::to_string_pretty(&limits).map_err(|e| fail(e.to_string()))?;
+    std::fs::write(path, raw).map_err(|e| fail(e.to_string()))?;
+    // 让列表马上看到新上限
+    lock_usage_cache(&POOLED_USAGE_CACHE)
+        .ready
+        .retain(|key, _| !key.starts_with(&format!("{project}\n")));
+    Ok(Json(serde_json::json!({ "project": project, "limit_usd": limits.get(&project) })))
 }
 
 fn rfc3339(secs: i64) -> String {
@@ -673,13 +739,17 @@ async fn query_time_series(
 ) -> Result<Value, String> {
     let now = chrono::Utc::now().timestamp();
     let filter = format!("metric.type=\"{}\"", metric_type);
-    let url = format!(
+    let mut url = format!(
         "https://monitoring.googleapis.com/v3/projects/{}/timeSeries?filter={}&interval.startTime={}&interval.endTime={}&view=FULL",
         project,
         query_escape(&filter),
         query_escape(&rfc3339(now - lookback_secs)),
         query_escape(&rfc3339(now + 60)),
     );
+    // [GravitexAI] 超过 1 小时的范围按小时取最大值，避免一周每分钟一个点
+    if lookback_secs > 3600 {
+        url.push_str("&aggregation.alignmentPeriod=3600s&aggregation.perSeriesAligner=ALIGN_MAX");
+    }
     // 必须带账号 ID：None 会从代理池另挑一个，绑了专属代理的号会走错出口。
     let res = http_client(Some(account_id))
         .await
@@ -825,9 +895,9 @@ async fn wait_pooled_usage(
 
 async fn load_pooled_usage(account_id: &str, route: &BusinessRoute) -> Result<PooledUsage, String> {
     let token = fresh_access_token(account_id).await?;
-    // 用量大约每分钟一个点，半小时能把各条序列收进同一页。
-    // 上限写得稀，最近一个点可能早于半小时，所以单独放宽到 6 小时。
-    let usage = query_time_series(
+    let week = 7 * 24 * 3600;
+    // 用量大约每分钟一个点；半小时内没点（这周没用过或刚闲下来）再看整周
+    let mut usage = query_time_series(
         &token,
         &route.project,
         &pooled_metric_type(&route.tier, "net_usage"),
@@ -835,15 +905,39 @@ async fn load_pooled_usage(account_id: &str, route: &BusinessRoute) -> Result<Po
         account_id,
     )
     .await?;
-    let limit = query_time_series(
-        &token,
-        &route.project,
-        &pooled_metric_type(&route.tier, "limit"),
-        6 * 3600,
-        account_id,
-    )
-    .await?;
-    pooled_usage_from_series(&usage, &limit).ok_or_else(|| "企业周用量还没有数据".to_string())
+    if gauge_units(&usage).is_none() {
+        usage = query_time_series(
+            &token,
+            &route.project,
+            &pooled_metric_type(&route.tier, "net_usage"),
+            week,
+            account_id,
+        )
+        .await?;
+    }
+    // 上限：手填优先；否则取监控里一周内最近的点（只有快用完时才有，可能是旧值）
+    let (limit_units, source) = match manual_pool_limits().get(&route.project) {
+        Some(usd) => (Some((usd * QUOTA_UNITS_PER_USD) as i64), "manual"),
+        None => {
+            let limit = query_time_series(
+                &token,
+                &route.project,
+                &pooled_metric_type(&route.tier, "limit"),
+                week + 3600,
+                account_id,
+            )
+            .await?;
+            (gauge_units(&limit), "monitoring")
+        }
+    };
+    let now = chrono::Utc::now().timestamp();
+    let window_start = window_start_of(&usage);
+    // 上一周的旧序列不算本周用量
+    let (used_units, window_start) = match gauge_units(&usage) {
+        Some(units) if window_start == 0 || window_start + week > now => (units, window_start),
+        _ => (0, 0),
+    };
+    Ok(pooled_usage_from_units(used_units, window_start, limit_units, source))
 }
 
 /// 读取企业项目的 Antigravity 周用量。调用方必须是该项目的管理员。
@@ -1247,6 +1341,21 @@ mod tests {
     }
 
     #[test]
+    fn pooled_usage_without_limit_reports_used_only() {
+        let u = pooled_usage_from_units(93_252_555, 1796634307, None, "monitoring");
+        assert_eq!(u.used_usd, 186.51);
+        assert_eq!(u.limit_usd, 0.0);
+        assert_eq!(u.limit_source, "unknown");
+        let m = pooled_usage_from_units(93_252_555, 1796634307, Some(112_500_000), "manual");
+        assert_eq!(m.limit_usd, 225.0);
+        assert_eq!(m.remaining_usd, 38.49);
+        assert_eq!(m.limit_source, "manual");
+        let idle = pooled_usage_from_units(0, 0, Some(112_500_000), "manual");
+        assert_eq!(idle.remaining_percent, 100.0);
+        assert_eq!(idle.window_end, 0);
+    }
+
+    #[test]
     fn pooled_metric_follows_tier() {
         assert!(pooled_metric_type("gcp-ge-plus-tier", "net_usage").contains("enterprise_plus"));
         assert!(pooled_metric_type("gcp-ge-standard-tier", "limit").contains("enterprise_standard"));
@@ -1283,6 +1392,7 @@ mod tests {
             remaining_percent: 55.5,
             window_start: 1_796_634_307,
             window_end: 1_796_634_307 + 7 * 24 * 3600,
+            limit_source: "monitoring".to_string(),
         }
     }
 

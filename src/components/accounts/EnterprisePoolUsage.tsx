@@ -1,9 +1,11 @@
-import { useEffect, useState } from 'react';
-import { getEnterprisePoolUsage, type EnterprisePoolUsage } from '../../services/accountService';
+import React, { useEffect, useState } from 'react';
+import { getEnterprisePoolUsage, setEnterprisePoolLimit, type EnterprisePoolUsage } from '../../services/accountService';
 
 interface EnterprisePoolUsageProps {
     accountId: string;
     enabled: boolean;
+    /** [GravitexAI] 企业项目 ID，用于手填周额度上限 */
+    projectId?: string;
 }
 
 function formatReset(unixSeconds: number): string {
@@ -21,9 +23,10 @@ function money(value: number): string {
 }
 
 /** 企业项目共用的 Antigravity 周用量，显示在原有配额条下面。 */
-export function EnterprisePoolUsageBar({ accountId, enabled }: EnterprisePoolUsageProps) {
+export function EnterprisePoolUsageBar({ accountId, enabled, projectId }: EnterprisePoolUsageProps) {
     const [usage, setUsage] = useState<EnterprisePoolUsage | null>(null);
     const [error, setError] = useState('');
+    const [reloadTick, setReloadTick] = useState(0);
     // 失败画面写在用量前面。换账号或重新打开时要先清掉，否则后面的成功结果出不来。
     const requestKey = `${accountId}:${enabled ? '1' : '0'}`;
     const [seenKey, setSeenKey] = useState(requestKey);
@@ -50,7 +53,26 @@ export function EnterprisePoolUsageBar({ accountId, enabled }: EnterprisePoolUsa
         return () => {
             cancelled = true;
         };
-    }, [accountId, enabled]);
+    }, [accountId, enabled, reloadTick]);
+
+    // [GravitexAI] Google 监控的上限只在快用完时才更新，组织加席位后要手填（Plus 每席位 37.5 美元/周）
+    const editLimit = async (e: React.MouseEvent) => {
+        e.stopPropagation();
+        if (!projectId) return;
+        const current = usage && usage.limit_source === 'manual' ? String(usage.limit_usd) : '';
+        const input = window.prompt(
+            `项目 ${projectId} 的企业周额度上限（美元）\n控制台「使用情况与支出 → Antigravity 每周最多 X 美元」里的 X；留空则改回自动读取`,
+            current,
+        );
+        if (input === null) return;
+        const value = Number(input.trim());
+        try {
+            await setEnterprisePoolLimit(projectId, input.trim() && value > 0 ? value : null);
+            setReloadTick(t => t + 1);
+        } catch (err) {
+            window.alert(`保存失败：${err}`);
+        }
+    };
 
     if (!enabled) return null;
     if (error) {
@@ -82,10 +104,31 @@ export function EnterprisePoolUsageBar({ accountId, enabled }: EnterprisePoolUsa
             </div>
             <div className="relative flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10px] leading-tight text-sky-900 dark:text-sky-100">
                 <span className="font-semibold">企业周用量</span>
-                <span className="font-mono tabular-nums">
-                    已用 {money(usage.used_usd)} / {money(usage.limit_usd)} 美元
-                </span>
-                <span className="font-mono font-semibold tabular-nums">剩余 {usage.remaining_percent}%</span>
+                {usage.limit_usd > 0 ? (
+                    <>
+                        <span className="font-mono tabular-nums">
+                            已用 {money(usage.used_usd)} / {money(usage.limit_usd)} 美元
+                        </span>
+                        <span className="font-mono font-semibold tabular-nums">剩余 {usage.remaining_percent}%</span>
+                    </>
+                ) : (
+                    <span className="font-mono tabular-nums">
+                        已用 {money(usage.used_usd)} 美元 · 上限未设置
+                    </span>
+                )}
+                {projectId && (
+                    <button
+                        type="button"
+                        onClick={editLimit}
+                        className="underline decoration-dotted text-sky-700 hover:text-sky-900 dark:text-sky-300"
+                        title="Google 监控的上限不会随加席位更新，可在这里按控制台的数字手填"
+                    >
+                        {usage.limit_source === 'manual' ? '上限(手填)' : '设置上限'}
+                    </button>
+                )}
+                {usage.used_usd === 0 && usage.window_end === 0 && (
+                    <span className="text-sky-700/80 dark:text-sky-200/80">本周还没有用量</span>
+                )}
                 {usage.window_end > 0 && (
                     <span className="text-sky-700/80 dark:text-sky-200/80">
                         {formatReset(usage.window_end)} 重置

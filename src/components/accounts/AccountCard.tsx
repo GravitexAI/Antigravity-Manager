@@ -499,7 +499,7 @@ function AccountCard({ account, selected, onSelect, isCurrent: propIsCurrent, ac
                         })()}
                     </div>
                 )}
-                <EnterprisePoolUsageBar accountId={account.id} enabled={tier === 'enterprise'} />
+                <EnterprisePoolUsageBar accountId={account.id} enabled={tier === 'enterprise'} projectId={account.token?.project_id ?? account.project_id} />
             </div>
 
             {/* Footer: 4 Action Buttons in 2x2 Grid */}

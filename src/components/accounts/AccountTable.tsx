@@ -766,7 +766,7 @@ function AccountRowContent({
                         })()}
                     </div>
                 )}
-                <EnterprisePoolUsageBar accountId={account.id} enabled={tier === 'enterprise'} />
+                <EnterprisePoolUsageBar accountId={account.id} enabled={tier === 'enterprise'} projectId={account.token?.project_id ?? account.project_id} />
             </td>
 
             {/* 最后使用时间列 */}

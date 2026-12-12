@@ -342,6 +342,13 @@ export interface EnterprisePoolUsage {
     remaining_percent: number;
     window_start: number;
     window_end: number;
+    /** [GravitexAI] manual 手填 / monitoring Google 监控 / unknown 读不到 */
+    limit_source?: 'manual' | 'monitoring' | 'unknown';
+}
+
+/** [GravitexAI] 手填企业项目周额度上限（美元），传 null 清除 */
+export async function setEnterprisePoolLimit(project: string, limitUsd: number | null): Promise<void> {
+    await invoke('set_enterprise_pool_limit', { project, limit_usd: limitUsd });
 }
 
 // [GravitexAI] 企业项目共用的 Antigravity 周用量，来自监控接口
