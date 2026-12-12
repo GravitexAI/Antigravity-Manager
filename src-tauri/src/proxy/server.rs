@@ -1123,6 +1123,7 @@ impl AxumServer {
             // [GravitexAI] 上号员角色
             .route("/whoami", get(crate::proxy::operator_role::admin_whoami))
             .route("/account-owners", get(crate::proxy::operator_role::admin_list_owners))
+            .route("/account-owners/:accountId", post(crate::proxy::operator_role::admin_set_owner))
             .route("/ui-login", post(crate::proxy::ui_auth::login))
             .route("/ui-logout", post(crate::proxy::ui_auth::logout))
             .route("/admin-password", post(crate::proxy::ui_auth::change_admin_password))

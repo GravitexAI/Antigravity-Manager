@@ -351,6 +351,10 @@ pub async fn handle_as(op_id: String, name: String, request: Request, next: Next
         let request = rebuild(parts, &body_json);
         let before = account_token_snapshot();
         let response = next.run(request).await;
+        // 请求失败（凭证无效、参数错误等）不记归属
+        if !response.status().is_success() {
+            return response;
+        }
         let after = account_token_snapshot();
         let touched: Vec<String> = after
             .iter()
@@ -507,9 +511,7 @@ fn record_owner(account_ids: &[String], op_id: &str, op_name: &str) {
             },
         );
     }
-    if let Some(path) = owners_path() {
-        let _ = crate::modules::storage::write(path, serde_json::to_string_pretty(&*m).unwrap_or_default());
-    }
+    persist_owners(&m);
 }
 
 fn owns(op_id: &str, account_id: &str) -> bool {
@@ -555,6 +557,59 @@ fn collect_refresh_tokens(v: &serde_json::Value, out: &mut std::collections::Has
         serde_json::Value::Object(o) => o.values().for_each(|x| collect_refresh_tokens(x, out)),
         _ => {}
     }
+}
+
+fn persist_owners(m: &std::collections::HashMap<String, AccountOwner>) {
+    if let Some(path) = owners_path() {
+        let _ = crate::modules::storage::write(path, serde_json::to_string_pretty(m).unwrap_or_default());
+    }
+}
+
+fn clear_owner_of_operator(op_id: &str) {
+    if let Ok(mut m) = OWNERS.write() {
+        let before = m.len();
+        m.retain(|_, o| o.operator_id != op_id);
+        if m.len() != before {
+            persist_owners(&m);
+        }
+    }
+}
+
+#[derive(Deserialize)]
+pub struct SetOwnerRequest {
+    /// 转给哪个上号员；不填 / null = 归还管理员
+    #[serde(default)]
+    operator_id: Option<String>,
+}
+
+/// POST /api/account-owners/:id {operator_id?}（仅管理员）：把号转给某个上号员，或清除归属
+pub async fn admin_set_owner(
+    axum::extract::Path(account_id): axum::extract::Path<String>,
+    Json(req): Json<SetOwnerRequest>,
+) -> Response {
+    let target = match req.operator_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        Some(op) => match AUTH.read().ok().and_then(|a| a.operators.iter().find(|o| o.id == op).map(|o| o.name.clone())) {
+            Some(name) => Some((op.to_string(), name)),
+            None => return bad_request("上号员不存在"),
+        },
+        None => None,
+    };
+    let Ok(mut m) = OWNERS.write() else {
+        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+    };
+    match target {
+        Some((id, name)) => {
+            m.insert(
+                account_id,
+                AccountOwner { operator_id: id, operator_name: name, added_at: chrono::Utc::now().timestamp() },
+            );
+        }
+        None => {
+            m.remove(&account_id);
+        }
+    }
+    persist_owners(&m);
+    Json(m.clone()).into_response()
 }
 
 fn owner_of(account_id: &str) -> Option<AccountOwner> {
@@ -723,6 +778,8 @@ pub async fn admin_delete(axum::extract::Path(id): axum::extract::Path<String>) 
     }
     *auth = next;
     crate::proxy::ui_auth::revoke_operator(&id);
+    // 他上的号归还管理员（不再显示上号员标签）
+    clear_owner_of_operator(&id);
     Json(list_json(&auth)).into_response()
 }
 

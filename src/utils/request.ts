@@ -39,6 +39,7 @@ const COMMAND_MAPPING: Record<string, { url: string; method: 'GET' | 'POST' | 'D
   'batch_oauth_links': { url: '/api/batch-oauth/links', method: 'POST' },
   'batch_oauth_complete': { url: '/api/batch-oauth/complete', method: 'POST' },
   'list_account_owners': { url: '/api/account-owners', method: 'GET' },
+  'set_account_owner': { url: '/api/account-owners/:accountId', method: 'POST' },
   'list_operators': { url: '/api/operators', method: 'GET' },
   'create_operator': { url: '/api/operators', method: 'POST' },
   'update_operator': { url: '/api/operators/:id', method: 'POST' },

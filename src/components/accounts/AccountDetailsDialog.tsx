@@ -12,6 +12,8 @@ import { listBusinessProjects, updateAccountModelAccess } from '../../services/a
 import { listAccountLimits } from '../../services/accountOps';
 import { updateAccountLimit } from '../../hooks/useAccountLimits';
 import { useIsOperator } from '../../hooks/useRole';
+import { useAccountOwners, reloadAccountOwners } from '../../hooks/useAccountOwners';
+import { request as invokeApi } from '../../utils/request';
 
 // [GravitexAI] 官方给免费号自动填的共享项目，不是用户自己的项目，界面上按"未设置"显示
 const SHARED_FREE_PROJECT = 'aicode-consumers';
@@ -214,6 +216,13 @@ export default function AccountDetailsDialog({
     const [limitRpm, setLimitRpm] = useState('0');
     const [limitWeight, setLimitWeight] = useState('1');
     const isOperator = useIsOperator();
+    // [GravitexAI] 管理员：转给上号员 / 归还管理员
+    const accountOwners = useAccountOwners(!isOperator);
+    const [operatorOptions, setOperatorOptions] = useState<{ id: string; name: string }[]>([]);
+    useEffect(() => {
+        if (isOperator) return;
+        invokeApi<{ id: string; name: string }[]>('list_operators').then(r => setOperatorOptions(r || [])).catch(() => {});
+    }, [isOperator]);
     const [savingLimit, setSavingLimit] = useState(false);
     useEffect(() => {
         if (!account?.id) return;
@@ -934,6 +943,30 @@ export default function AccountDetailsDialog({
                             </button>
                         </div>
                     </div>
+
+                    {/* [GravitexAI] 归属上号员（仅管理员） */}
+                    {!isOperator && account && (
+                        <div className="mb-4 rounded-xl border border-gray-100 dark:border-base-200 p-4 flex flex-wrap items-center gap-3">
+                            <span className="text-sm font-bold text-gray-800 dark:text-gray-100">归属上号员</span>
+                            <select
+                                className="px-2 py-1 rounded-lg border border-gray-200 dark:border-base-300 bg-white dark:bg-base-200 text-xs"
+                                value={accountOwners[account.id]?.operator_id || ''}
+                                onChange={async (e) => {
+                                    try {
+                                        await invokeApi('set_account_owner', { accountId: account.id, operator_id: e.target.value || null });
+                                        await reloadAccountOwners();
+                                        showToast(e.target.value ? '已转给该上号员' : '已归还管理员', 'success');
+                                    } catch (err) {
+                                        showToast(`修改失败：${err}`, 'error');
+                                    }
+                                }}
+                            >
+                                <option value="">管理员（上号员看不到）</option>
+                                {operatorOptions.map(o => <option key={o.id} value={o.id}>{o.name}</option>)}
+                            </select>
+                            <span className="text-[11px] text-gray-400">转给谁，谁就能在自己的账号列表里看到和操作这个号</span>
+                        </div>
+                    )}
 
                     {/* [GravitexAI] 账号级限流（上号员不显示） */}
                     <div className="mb-6 rounded-xl border border-gray-100 dark:border-base-200 p-4" style={isOperator ? { display: 'none' } : undefined}>
