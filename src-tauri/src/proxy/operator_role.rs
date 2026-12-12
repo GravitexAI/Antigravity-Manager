@@ -341,12 +341,22 @@ pub async fn handle_as(op_id: String, name: String, request: Request, next: Next
     // - 已经属于别的上号员 → 归属不变（凭证已按邮箱原地更新），结果里提示
     if adds_accounts(&method, &p) {
         let _guard = ADD_LOCK.lock().await;
+        // 请求体里直接带的凭证（导入 / 粘贴 Refresh Token）：同一个凭证重复导入时凭证不变，也要算这个上号员上的
+        let (parts, body_json) = match read_json_body(request).await {
+            Ok(v) => v,
+            Err(r) => return r,
+        };
+        let mut body_tokens = std::collections::HashSet::new();
+        collect_refresh_tokens(&body_json, &mut body_tokens);
+        let request = rebuild(parts, &body_json);
         let before = account_token_snapshot();
         let response = next.run(request).await;
         let after = account_token_snapshot();
         let touched: Vec<String> = after
             .iter()
-            .filter(|(id, (_, tok))| before.get(*id).map_or(true, |(_, old)| old != tok))
+            .filter(|(id, (_, tok))| {
+                before.get(*id).map_or(true, |(_, old)| old != tok) || body_tokens.contains(tok.trim())
+            })
             .map(|(id, _)| id.clone())
             .collect();
         let mut mine = Vec::new();
@@ -533,6 +543,18 @@ fn account_token_snapshot() -> std::collections::HashMap<String, (String, String
                 .map(|a| (id, (a.email.clone(), a.token.refresh_token.clone())))
         })
         .collect()
+}
+
+/// 递归找出 JSON 里所有像 refresh_token 的字符串（以 1// 开头）
+fn collect_refresh_tokens(v: &serde_json::Value, out: &mut std::collections::HashSet<String>) {
+    match v {
+        serde_json::Value::String(s) if s.trim().starts_with("1//") => {
+            out.insert(s.trim().to_string());
+        }
+        serde_json::Value::Array(a) => a.iter().for_each(|x| collect_refresh_tokens(x, out)),
+        serde_json::Value::Object(o) => o.values().for_each(|x| collect_refresh_tokens(x, out)),
+        _ => {}
+    }
 }
 
 fn owner_of(account_id: &str) -> Option<AccountOwner> {
@@ -729,6 +751,17 @@ mod tests {
         assert!(!allowed(&Method::POST, "/operators"));
         assert!(!allowed(&Method::POST, "/admin-password"));
         assert!(!allowed(&Method::GET, "/operators"));
+    }
+
+    #[test]
+    fn finds_refresh_tokens_in_body() {
+        let mut out = std::collections::HashSet::new();
+        collect_refresh_tokens(
+            &serde_json::json!({"refresh_token": "1//a", "accounts": [{"refresh_token": " 1//b "}, {"x": "ya29"}], "n": 1}),
+            &mut out,
+        );
+        assert_eq!(out.len(), 2);
+        assert!(out.contains("1//a") && out.contains("1//b"));
     }
 
     #[test]
