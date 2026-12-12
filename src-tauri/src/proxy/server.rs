@@ -271,6 +271,17 @@ struct ErrorResponse {
     error: String,
 }
 
+/// [GravitexAI] 优先级对外"数字越大越优先"，内部和调度保持官方"越小越优先"。
+/// 对外值 = 100 - 内部值（钳在 1..=100），默认 50 两边一样；同一个函数两个方向通用。
+/// 只在管理接口出入口转换，官方调度代码和测试不动。
+fn flip_priority(value: u8) -> u8 {
+    100u8.saturating_sub(value).max(1)
+}
+
+fn flip_model_priorities(map: &HashMap<String, u8>) -> HashMap<String, u8> {
+    map.iter().map(|(k, v)| (k.clone(), flip_priority(*v))).collect()
+}
+
 #[derive(Serialize)]
 struct AccountResponse {
     id: String,
@@ -394,8 +405,8 @@ fn to_account_response(
         id: account.id.clone(),
         email: account.email.clone(),
         name: account.name.clone(),
-        priority: account.priority,
-        model_priorities: account.model_priorities.clone(),
+        priority: flip_priority(account.priority),
+        model_priorities: flip_model_priorities(&account.model_priorities),
         custom_label: account.custom_label.clone(),
         model_access: account.model_access.clone(),
         is_current: current_id.as_ref() == Some(&account.id),
@@ -1820,8 +1831,8 @@ async fn admin_list_accounts(
                 id: acc.id,
                 email: acc.email,
                 name: acc.name,
-                priority: acc.priority,
-                model_priorities: acc.model_priorities,
+                priority: flip_priority(acc.priority),
+                model_priorities: flip_model_priorities(&acc.model_priorities),
                 custom_label: acc.custom_label,
                 model_access: acc.model_access,
                 is_current,
@@ -1936,8 +1947,8 @@ async fn admin_get_current_account(
                 id: acc.id,
                 email: acc.email,
                 name: acc.name,
-                priority: acc.priority,
-                model_priorities: acc.model_priorities,
+                priority: flip_priority(acc.priority),
+                model_priorities: flip_model_priorities(&acc.model_priorities),
                 custom_label: acc.custom_label,
                 model_access: acc.model_access,
                 is_current: true,
@@ -4070,6 +4081,16 @@ async fn admin_batch_import_accounts(
     Json(payload): Json<BatchImportPayload>,
 ) -> Result<impl IntoResponse, (StatusCode, Json<ErrorResponse>)> {
     let entries = payload.into_entries();
+    // [GravitexAI] 记下每个凭证要设的企业项目（导入后按 refresh_token 找回账号）
+    let wanted_projects: Vec<(String, Option<String>)> = entries
+        .iter()
+        .map(|e| {
+            (
+                e.refresh_token.trim().to_string(),
+                e.project_id.as_deref().map(str::trim).filter(|p| !p.is_empty()).map(str::to_string),
+            )
+        })
+        .collect();
     let result = crate::modules::account::batch_import_accounts_logic(None, entries)
         .await
         .map_err(|e| {
@@ -4083,7 +4104,54 @@ async fn admin_batch_import_accounts(
         tracing::warn!("[API] Failed to reload accounts after batch import: {}", e);
     }
 
-    Ok((StatusCode::OK, Json(result)))
+    let projects = apply_imported_projects(&state, &wanted_projects).await;
+    let mut body = serde_json::to_value(&result).unwrap_or_default();
+    if let Some(obj) = body.as_object_mut() {
+        obj.insert("project_summary".to_string(), projects);
+    }
+    Ok((StatusCode::OK, Json(body)))
+}
+
+/// [GravitexAI] 批量导入后设企业项目：带了 project_id 的按它保存（等同详情里点保存），
+/// 没带的从已登记的企业项目里自动找（等同"自动获取"）。失败不影响导入本身，结果汇总给前端提示。
+async fn apply_imported_projects(
+    state: &AppState,
+    wanted: &[(String, Option<String>)],
+) -> serde_json::Value {
+    let accounts = crate::modules::account::list_accounts().unwrap_or_default();
+    let mut applied = 0usize;
+    let mut failed: Vec<String> = Vec::new();
+    for (refresh_token, project) in wanted {
+        let Some(account) = accounts
+            .iter()
+            .find(|a| a.token.refresh_token.trim() == refresh_token)
+        else {
+            continue; // 导入本身失败的，前面已经计入
+        };
+        let result = match project {
+            Some(project) => crate::proxy::upstream::business::apply_project(&account.id, Some(project))
+                .await
+                .map(|_| project.clone()),
+            None => crate::proxy::upstream::business::auto_detect_project(&account.id).await,
+        };
+        match result {
+            Ok(project) => {
+                if let Err(e) =
+                    crate::modules::account::update_account_project_id(&account.id, Some(project.clone()))
+                {
+                    failed.push(format!("{}: {}", account.email, e));
+                    continue;
+                }
+                state
+                    .token_manager
+                    .update_account_project_id(&account.id, Some(project));
+                reload_business_account(state, &account.id).await;
+                applied += 1;
+            }
+            Err(e) => failed.push(format!("{}: {}", account.email, e)),
+        }
+    }
+    serde_json::json!({ "applied": applied, "failed": failed.len(), "errors": failed })
 }
 
 #[derive(Deserialize)]
@@ -4174,6 +4242,11 @@ async fn admin_update_account_priority(
     Json(payload): Json<AccountPriorityRequest>,
 ) -> Result<impl IntoResponse, (StatusCode, Json<ErrorResponse>)> {
     let has_model_override = payload.model_priorities.is_some();
+    // [GravitexAI] 界面传的是"越大越优先"，存之前转回官方内部值
+    let payload = AccountPriorityRequest {
+        priority: flip_priority(payload.priority),
+        model_priorities: payload.model_priorities.as_ref().map(flip_model_priorities),
+    };
     let saved_model_priorities = crate::modules::account::update_account_priority_with_models(
         &account_id,
         payload.priority,
@@ -6271,7 +6344,8 @@ mod image_scheduler_tests {
             account.priority = priority;
             let payload =
                 serde_json::to_value(super::to_account_response(&account, &None)).unwrap();
-            assert_eq!(payload.get("priority"), Some(&serde_json::json!(priority)));
+            // [GravitexAI] 对外是"越大越优先"：100 - 内部值
+            assert_eq!(payload.get("priority"), Some(&serde_json::json!(super::flip_priority(priority))));
             assert!(payload.get("model_priorities").is_none());
         }
 
@@ -6282,9 +6356,10 @@ mod image_scheduler_tests {
         let payload = serde_json::to_value(super::to_account_response(&account, &None)).unwrap();
         assert_eq!(
             payload.get("model_priorities"),
+            // [GravitexAI] 对外值 = 100 - 内部值
             Some(&serde_json::json!({
-                "gemini-4-argon": 5,
-                "claude": 80
+                "gemini-4-argon": 95,
+                "claude": 20
             }))
         );
     }

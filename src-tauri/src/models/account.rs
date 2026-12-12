@@ -1269,6 +1269,9 @@ pub struct ImportAccountEntry {
     #[serde(default)]
     pub email: Option<String>,
     pub refresh_token: String,
+    /// [GravitexAI] 批量上号时直接带企业项目 ID；导入后自动识别套餐并开启企业接口
+    #[serde(default, alias = "projectId")]
+    pub project_id: Option<String>,
 }
 
 /// [NEW #3726] 批量导入实时进度事件

@@ -7157,6 +7157,7 @@ pub fn parse_import_entries_from_str(content: &str) -> Vec<crate::models::Import
                     entries.push(crate::models::ImportAccountEntry {
                         email,
                         refresh_token,
+                        project_id: None, // [GravitexAI]
                     });
                 }
             }

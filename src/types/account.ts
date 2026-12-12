@@ -301,6 +301,8 @@ export function hasCustomModelPriorities(account: {
 export interface ImportAccountEntry {
     email?: string;
     refresh_token: string;
+    /** [GravitexAI] 企业项目 ID，导入后自动设好并识别套餐；不填则从已登记的企业项目里自动找 */
+    project_id?: string;
 }
 
 export interface BatchImportProgress {
@@ -311,7 +313,15 @@ export interface BatchImportProgress {
     current_email?: string;
 }
 
+/** [GravitexAI] 批量导入后设企业项目的结果 */
+export interface ImportProjectSummary {
+    applied: number;
+    failed: number;
+    errors: string[];
+}
+
 export interface BatchImportResult {
+    project_summary?: ImportProjectSummary;
     total: number;
     success: number;
     failed: number;

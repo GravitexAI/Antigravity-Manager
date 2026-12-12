@@ -131,6 +131,17 @@
 
 服务器 12-11 已通过 `/api/config` 把现网存储模式从 simple 切到 minimal（旧配置文件里写死了 simple，改默认值不影响它）。
 
+### 1.2.6 批量导入带项目、优先级方向反转、模型测试（12-12）
+
+| 文件 | 改动 |
+|---|---|
+| `src-tauri/src/models/account.rs` `ImportAccountEntry` | 新增 `project_id`（别名 projectId）；`modules/account.rs` 里构造处补 `project_id: None` |
+| `src-tauri/src/proxy/server.rs` `admin_batch_import_accounts` + `apply_imported_projects` | 导入后按 refresh_token 找回账号：带 project_id 走 `business::apply_project`，不带走 `auto_detect_project`；结果放进响应的 `project_summary` |
+| `src-tauri/src/proxy/server.rs` `flip_priority` | 优先级对外"越大越优先"：`to_account_response` 和两处列表构造输出 `100 - 内部值`，`admin_update_account_priority` 存之前换回；官方测试 `account_priority_web_response_preserves_saved_and_default_values` 期望值改成换算后的 |
+| `src/pages/Accounts.tsx` `parseImportEntries`、`types/account.ts` | 读 project_id，导入后提示项目设置结果 |
+| `src/locales/zh.json`、`en.json` | `priority_hint` 改成越大越优先 |
+| `src/components/accounts/AccountModelTestDialog.tsx`（新增）+ `AccountTable.tsx` / `AccountCard.tsx` | 操作列"测试"按钮，按模型调 `/api/proxy/test-model`（指定账号） |
+
 ### 1.3 仓库内文档（不进官方，合并一般不冲突）
 
 | 文件 | 内容 |
@@ -181,6 +192,8 @@ grep -c "install_pool_recovery" src-tauri/src/proxy/server.rs                   
 grep -c "on_quota_pool_exhausted" src-tauri/src/proxy/upstream/client.rs              # 预期：1
 grep -c "apply_minimal_storage" src-tauri/src/proxy/monitor.rs                         # 预期：1
 grep -c "zdr::set_zdr" src-tauri/src/commands/user_token.rs                         # 预期：1
+grep -c "fn flip_priority\|apply_imported_projects" src-tauri/src/proxy/server.rs     # 预期：≥ 2
+grep -c "project_id" src-tauri/src/models/account.rs                                  # 预期：≥ 1（ImportAccountEntry）
 grep -c "concise_error_middleware" src-tauri/src/proxy/server.rs                     # 预期：1
 grep -c "rewrite_quota_pool_exhausted" src-tauri/src/proxy/upstream/client.rs          # 预期：1
 grep -c "business::apply_project\|business::auto_detect_project" src-tauri/src/proxy/server.rs    # 预期：2

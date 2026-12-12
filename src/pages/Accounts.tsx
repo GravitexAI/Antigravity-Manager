@@ -780,8 +780,10 @@ function Accounts() {
         item.refresh_token ||
         (item.token && typeof item.token === 'object' ? item.token.refresh_token : '') ||
         '';
+      // [GravitexAI] 支持带企业项目 ID：project_id / projectId
+      const projectId = item.project_id || item.projectId || '';
       if (refreshToken && typeof refreshToken === 'string' && refreshToken.startsWith('1//')) {
-        results.push({ email, refresh_token: refreshToken });
+        results.push(projectId ? { email, refresh_token: refreshToken, project_id: String(projectId).trim() } : { email, refresh_token: refreshToken });
       }
     }
     return results;
@@ -814,6 +816,16 @@ function Accounts() {
 
     try {
       const result = await batchImportAccounts(validEntries);
+      // [GravitexAI] 企业项目设置结果单独提示
+      const ps = result.project_summary;
+      if (ps && (ps.applied > 0 || ps.failed > 0)) {
+        showToast(
+          ps.failed === 0
+            ? `企业项目已设置 ${ps.applied} 个，已自动识别套餐`
+            : `企业项目设置成功 ${ps.applied} 个、失败 ${ps.failed} 个，失败的请到详情里手动设置：${ps.errors.slice(0, 3).join('；')}`,
+          ps.failed === 0 ? 'success' : 'warning',
+        );
+      }
       if (result.failed === 0) {
         showToast(
           t("accounts.import_success", { count: result.success }),
